@@ -25,6 +25,19 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 const sendIndex = (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); };
 app.get(['/', '/index.html'], sendIndex);
+// Short invite link with a link preview (WhatsApp etc.), then opens the join prompt in the app
+app.get('/join/:code', async (req, res) => {
+  const code = String(req.params.code).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
+  let name = 'a Maravvi Fantasy league';
+  try { const r = await require('./db').query('SELECT name FROM leagues WHERE code=$1', [code]); if (r.rows[0]) name = r.rows[0].name; } catch {}
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const title = `Join “${esc(name)}” on Maravvi Fantasy`;
+  res.set('Cache-Control', 'no-cache').type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+<meta property="og:title" content="${title}"><meta property="og:description" content="Fantasy football for the FDH Bank Premiership. League code ${code}. Tap to join.">
+<meta property="og:site_name" content="Maravvi Fantasy"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url=/#/join/${code}"><script>location.replace('/#/join/${code}')</script></head>
+<body style="background:#0b1530;color:#fff;font-family:sans-serif;padding:2rem"><a style="color:#2fd17a" href="/#/join/${code}">Open the invite</a></body></html>`);
+});
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   extensions: ['html'],
   setHeaders: (res, file) => { if (/\.(js|css)$/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); },

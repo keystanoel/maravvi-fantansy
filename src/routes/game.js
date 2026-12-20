@@ -449,6 +449,21 @@ r.post('/leagues', requireUser, wrap(async (req, res) => {
   res.json(l);
 }));
 
+/* Public invite details: what you see when you open an invite link */
+r.get('/leagues/invite/:code', wrap(async (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const l = (await query(`SELECT l.id, l.name, l.code, l.start_gw, u.name AS owner,
+      (SELECT COUNT(*)::int FROM league_members m WHERE m.league_id=l.id) AS members
+    FROM leagues l LEFT JOIN users u ON u.id=l.owner_id WHERE l.code=$1`, [code])).rows[0];
+  if (!l) return res.status(404).json({ error: 'This invite link is not valid. The league may have been deleted.' });
+  l.top = (await query(`SELECT e.team_name, u.name AS manager, e.total_points FROM league_members m
+      JOIN entries e ON e.user_id=m.user_id JOIN users u ON u.id=m.user_id
+     WHERE m.league_id=$1 ORDER BY e.total_points DESC LIMIT 3`, [l.id])).rows;
+  l.member = req.user ? (await query('SELECT 1 FROM league_members WHERE league_id=$1 AND user_id=$2', [l.id, req.user.id])).rowCount > 0 : false;
+  l.hasTeam = req.user ? (await query('SELECT 1 FROM entries WHERE user_id=$1', [req.user.id])).rowCount > 0 : false;
+  res.json(l);
+}));
+
 r.post('/leagues/join', requireUser, wrap(async (req, res) => {
   const code = (req.body.code || '').trim().toUpperCase();
   const l = (await query('SELECT * FROM leagues WHERE code=$1', [code])).rows[0];

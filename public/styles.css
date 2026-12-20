@@ -616,3 +616,6 @@ main { padding-bottom: 1.5rem; }
 #gbox .or { display: flex; align-items: center; gap: .7rem; color: var(--muted); font-size: .8rem; margin: 1rem 0 .8rem; }
 #gbox .or::before, #gbox .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 #gbtn { display: flex; justify-content: center; min-height: 44px; margin-bottom: .8rem; }
+.inv-card { display: flex; gap: .8rem; align-items: center; background: linear-gradient(120deg, #00e08a33, #078a4a33); border: 1px solid var(--line); border-radius: 14px; padding: .9rem; margin-bottom: .8rem; }
+.inv-ic { font-size: 2rem; } .inv-name { font-size: 1.25rem; font-weight: 800; }
+.inv-row { display: flex; justify-content: space-between; padding: .35rem 0; border-bottom: 1px solid var(--line); }

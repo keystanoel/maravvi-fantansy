@@ -138,7 +138,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, join: pageJoin, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -204,7 +204,7 @@ async function googleButton(mode) {
     try {
       const r = await api('/auth/google', { method: 'POST', body: { credential } });
       S.me = r.user; if (r.created) toast(`Welcome, ${S.me.name.split(' ')[0]}! Your account is ready.`, 'ok');
-      await refreshTeam(); renderChrome(); location.hash = S.team && S.team.entry ? '#/' : '#/create';
+      await refreshTeam(); renderChrome(); location.hash = afterAuthRoute();
     } catch (x) { toast(x.message, 'err'); }
   } });
   box.innerHTML = '<div class="or"><span>or</span></div><div id="gbtn"></div>';
@@ -226,7 +226,7 @@ function pageLogin() {
   bindForm('f', async (d) => {
     S.me = (await api('/auth/login', { method: 'POST', body: d })).user;
     await refreshTeam();
-    location.hash = S.team && S.team.entry ? '#/' : '#/create';
+    location.hash = afterAuthRoute();
   });
 }
 
@@ -938,7 +938,7 @@ async function pageCreate() {
         try {
           await api('/my-team', { method: 'POST', body: { team_name: new FormData(e.target).get('team_name'), player_ids: ids } });
           m.close(); toast('Squad entered! Now set your line-up.', 'ok');
-          await refreshBoot(); location.hash = '#/team';
+          await refreshBoot(); location.hash = pendingJoin() ? `#/join/${pendingJoin()}` : '#/team';
         } catch (x) { m.el.querySelector('.err').textContent = x.message; }
       };
     },
@@ -1211,7 +1211,8 @@ async function pageLeagues() {
   };
 }
 function shareCode(l) {
-  const text = `Join my Maravvi Fantasy league "${l.name}" — code ${l.code}. ${location.origin}`;
+  const url = `${location.origin}/join/${l.code}`;
+  const text = `Join my Maravvi Fantasy league "${l.name}" — code ${l.code}. Tap to join: ${url}`;
   if (navigator.share) navigator.share({ title: 'Maravvi Fantasy', text }).catch(() => {});
   else { navigator.clipboard.writeText(text); toast('Invite copied.', 'ok'); }
 }
@@ -1232,6 +1233,44 @@ async function overallOverview() {
         ${st.gwWinners.slice().reverse().map((w) => `<tr class="click" data-href="#/points/${w.user_id}/${w.gw}"><td>${w.gw}</td><td><b>${esc(w.team_name)}</b><div class="tiny muted">${esc(w.manager)}</div></td><td class="num"><b>${w.points}</b></td></tr>`).join('')}</table></div>
         ${most && most.n > 1 ? `<p class="small">Most gameweek wins: <b>${esc(most.team_name)}</b> (${most.n})</p>` : ''}` : '<p class="muted small">No gameweeks played yet.</p>'}</div>
     </div>`;
+}
+
+/* Invite link: #/join/CODE → prompt with league details */
+const JOIN_KEY = 'mf_join';
+function pendingJoin() { try { return localStorage.getItem(JOIN_KEY); } catch { return null; } }
+function setPendingJoin(c) { try { c ? localStorage.setItem(JOIN_KEY, c) : localStorage.removeItem(JOIN_KEY); } catch {} }
+function afterAuthRoute() { const c = pendingJoin(); return c ? `#/join/${c}` : (S.team && S.team.entry ? '#/' : '#/create'); }
+
+async function pageJoin(code) {
+  code = String(code || '').toUpperCase();
+  let l;
+  try { l = await api(`/leagues/invite/${encodeURIComponent(code)}`); }
+  catch (x) { setPendingJoin(null); $app.innerHTML = `<div class="card empty-state"><h2>Invite not found</h2><p>${esc(x.message)}</p><a class="btn" href="#/leagues">My leagues</a></div>`; return; }
+  if (l.member) { setPendingJoin(null); toast(`You're already in ${l.name}.`, 'ok'); location.hash = `#/league/${l.id}`; return; }
+  setPendingJoin(code);
+  await pageHome().catch(() => {});
+  const startGw = l.start_gw > 1 ? `Scoring starts from Gameweek ${l.start_gw}` : 'Scoring from Gameweek 1';
+  const action = !S.me
+    ? `<p class="small muted">Log in or create a free account to join. You'll come straight back to this invite.</p>
+       <div class="inline"><a class="btn" href="#/register" data-close>Create account</a><a class="btn ghost" href="#/login" data-close>Log in</a></div>`
+    : !l.hasTeam
+      ? `<p class="small muted">Pick your 15-player squad first, then you'll join ${esc(l.name)} automatically.</p>
+         <div class="inline"><a class="btn" href="#/create" data-close>Pick your squad</a><button class="btn ghost" data-close data-nojoin>Not now</button></div>`
+      : `<div class="inline"><button class="btn" id="doJoin">Join league</button><button class="btn ghost" data-close data-nojoin>Not now</button></div>`;
+  const m = modal(`${modalHead('League invite', 'You\'ve been invited to join')}
+    <div class="inv-card"><div class="inv-ic">🏆</div><div><div class="inv-name">${esc(l.name)}</div>
+      <div class="small muted">Created by ${esc(l.owner || 'a manager')}</div></div></div>
+    <dl class="kv"><dt>League code</dt><dd><b style="letter-spacing:.15em">${esc(l.code)}</b></dd>
+      <dt>Managers</dt><dd>${l.members}</dd><dt>Type</dt><dd>Classic, private</dd><dt>Scoring</dt><dd>${startGw}</dd></dl>
+    ${l.top.length ? `<h3>Top of the table</h3>${l.top.map((t, i) => `<div class="inv-row"><span>${['🥇', '🥈', '🥉'][i]} <b>${esc(t.team_name)}</b> <span class="tiny muted">${esc(t.manager)}</span></span><b>${t.total_points}</b></div>`).join('')}` : ''}
+    <div style="margin-top:1rem">${action}</div>`);
+  m.el.querySelectorAll('[data-nojoin]').forEach((b) => b.addEventListener('click', () => setPendingJoin(null)));
+  const j = m.el.querySelector('#doJoin');
+  if (j) j.onclick = async () => {
+    j.disabled = true;
+    try { const r = await api('/leagues/join', { method: 'POST', body: { code } }); setPendingJoin(null); m.close(); toast(`Welcome to ${r.league.name}!`, 'ok'); location.hash = `#/league/${r.league.id}`; }
+    catch (x) { toast(x.message, 'err'); j.disabled = false; }
+  };
 }
 
 async function pageLeague(id, pageArg) {
