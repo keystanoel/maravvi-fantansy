@@ -1,6 +1,7 @@
 // Game rules shared by the API (and sent to the browser in /api/bootstrap)
 
 const RULES = {
+  seasonGameweeks: Number(process.env.SEASON_GAMEWEEKS || 30),
   budget: 100.0,
   squadSize: 15,
   maxPerClub: 3,

@@ -120,7 +120,7 @@ const ICONS = {
 const SECTION = {
   '': '', fantasy: 'fantasy', team: 'fantasy', transfers: 'fantasy', points: 'fantasy', leagues: 'fantasy', league: 'fantasy', history: 'fantasy', create: 'fantasy', fdr: 'fantasy',
   season: 'season', table: 'season', fixtures: 'season', results: 'season', match: 'season',
-  stats: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
+  stats: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', wrapped: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
 };
 
 function renderChrome() {
@@ -138,7 +138,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, news: pageNews, about: pageAbout, prices: pagePrices, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -332,6 +332,7 @@ async function pageHome() {
         : `<div class="grid g2" style="gap:.6rem"><a class="fh-btn" href="#/register">Play now — it's free</a><a class="fh-btn" href="#/login">Log in</a></div>`}</div>` : '';
   const upcoming = next && next.number !== mwNum ? fx.filter((f) => f.gw === next.number) : [];
   $app.innerHTML = `
+    ${b.seasonComplete ? `<a class="wr-banner" href="#/wrapped"><span class="wr-gift">🎁</span><span><b>Season Wrapped is here</b><span>Your ${b.seasonGameweeks}-gameweek season in review — points, MVPs, awards and more</span></span><span>→</span></a>` : ''}
     ${!S.me ? `<div class="hero"><h1>Malawi's fantasy football game</h1><p style="max-width:560px;opacity:.95">Pick 15 players from the FDH Bank Premiership, captain your stars every gameweek and beat your friends in private leagues.</p></div>` : ''}
     <div class="split">
       <div>${mwCard}
@@ -400,7 +401,7 @@ async function pageFantasy() {
           ${top ? `<a href="#/points/${top.user_id}/${last.number}"><div class="n">${last.highest ?? top.points}</div><div>Highest →</div></a>` : `<div><div class="n">${last.highest ?? '–'}</div><div>Highest</div></div>`}</div>` : ''}
       <div class="fh-rule"></div>
       ${next ? `<div class="fh-gw">${esc(next.name)}</div><div class="fh-deadline">Deadline: ${fmtDeadline(next.deadline)}</div><div class="center" style="margin:.4rem 0">${countdownEl(next.deadline)}</div>
-        <a class="fh-btn" href="#/team">${ICONS.fantasy} Pick Team</a><a class="fh-btn" href="#/transfers">${ICONS.transfers} Transfers</a>` : '<div class="fh-deadline">The season has finished</div>'}
+        <a class="fh-btn" href="#/team">${ICONS.fantasy} Pick Team</a><a class="fh-btn" href="#/transfers">${ICONS.transfers} Transfers</a>` : `<div class="fh-deadline">The season has finished</div>${b.seasonComplete ? '<a class="fh-btn wr-btn" href="#/wrapped">🎁 Open your Season Wrapped</a>' : ''}`}
       <div class="center small" style="margin-top:.8rem">Total ${e.total_points} pts · Overall rank ${e.overall_rank.toLocaleString()} of ${b.totalTeams.toLocaleString()}</div>
     </div>
     ${fantasyMenu()}
@@ -412,6 +413,7 @@ async function pageFantasy() {
 }
 function fantasyMenu() {
   return `<div class="menu-card">
+    ${S.boot.seasonComplete || (S.me && S.me.is_admin) ? `<a href="#/wrapped"><span>🎁 Season Wrapped<span class="sub">${S.boot.seasonComplete ? 'Your season in review' : 'Admin preview — unlocks after Gameweek ' + S.boot.seasonGameweeks}</span></span></a>` : ''}
     <a href="#/fixtures">Fixtures</a><a href="#/prices">Price Changes</a><a href="#/fdr">Fixture Difficulty Rating</a><a href="#/stats/players">Player Statistics</a>
     <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a><a href="#/about">About this app</a></div>
     <div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>${S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}<a href="#" data-logout>Log out</a></div>`;
@@ -1266,6 +1268,16 @@ function tableHTML(list, { compact = false, highlight = [] } = {}) {
     </table></div>`;
 }
 
+/** Which clubs play twice (double) or not at all (blank) in a gameweek. */
+function gwShape(gwNum) {
+  const cnt = {}; S.boot.clubs.forEach((c) => { cnt[c.id] = 0; });
+  (S.fixtures || []).filter((f) => f.gw === gwNum).forEach((f) => { cnt[f.home_club_id]++; cnt[f.away_club_id]++; });
+  const dbl = S.boot.clubs.filter((c) => cnt[c.id] > 1), blank = S.boot.clubs.filter((c) => cnt[c.id] === 0);
+  const html = (dbl.length ? `<p class="small"><span class="pill green">Double gameweek</span> ${dbl.map((c) => esc(c.name)).join(', ')}</p>` : '')
+    + (blank.length ? `<p class="small"><span class="pill">Blank</span> ${blank.map((c) => esc(c.name)).join(', ')}</p>` : '');
+  return { dbl, blank, cnt, html };
+}
+
 async function pageMatches(tab, arg) {
   S.fixtures = await api('/fixtures');
   const gws = S.boot.gameweeks;
@@ -1308,6 +1320,7 @@ async function pageMatches(tab, arg) {
         <select id="gwSel" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g === gw ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
         ${i < gws.length - 1 ? `<a class="btn ghost sm" href="#/fixtures/${gws[i + 1].number}">›</a>` : ''}</div>
         <div class="small">${open ? `Deadline ${fmtDate(gw.deadline)} ${countdownEl(gw.deadline)}` : `<span class="muted">Deadline passed · ${fmtDate(gw.deadline)}</span>`}</div></div>
+      ${gwShape(gw.number).html}
       ${Object.entries(days).map(([day, fx]) => `<h3 style="margin-top:.8rem">${day}</h3>${fx.map(fixtureRow).join('')}`).join('') || '<p class="muted">No fixtures in this gameweek.</p>'}</div>`;
   }
   $app.innerHTML = `<div class="card-head"><h1>${tab === 'table' ? 'FDH Bank Premiership table' : tab === 'results' || clubFilter ? 'Results' : 'Fixtures'}</h1><div class="inline">${live}${tab !== 'table' ? clubSel : ''}</div></div>${tabs}${body}`;
@@ -1648,6 +1661,91 @@ async function pageStats(tab = 'leaders', arg) {
   }
 }
 
+/* ======================= Season Wrapped ======================= */
+async function pageWrapped() {
+  let d;
+  try { d = await api('/wrapped'); } catch (e) {
+    $app.innerHTML = `${pageHead('Season Wrapped')}<div class="fh-card center"><div style="font-size:3rem">🎁</div><div class="fh-name">Season Wrapped</div><p>${esc(e.message)}</p>
+      <p class="small">Gameweeks finished: ${S.boot.gameweeks.filter((g) => g.is_finished).length} of ${S.boot.seasonGameweeks}</p></div>`;
+    return;
+  }
+  const a = d.awards, me = d.me;
+  const ord = (n) => `${n}${['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : Math.min(n % 10, 4) % 4] || 'th'}`;
+  const big = (v) => `<div class="wr-big">${v}</div>`;
+  const pl = (x, extra = '') => (x ? `<div class="wr-player"><b>${esc(x.name)}</b><span>${esc(x.club || x.short_name || '')}${extra}</span></div>` : '<p>–</p>');
+  const slides = [];
+  const S_ = (bg, html) => slides.push({ bg, html });
+  S_('g1', `<div class="wr-kicker">Maravvi Fantasy</div><h1 class="wr-h">Your ${new Date().getFullYear()} Season Wrapped</h1>${me ? `<p class="wr-p">${esc(me.team)} · ${esc(me.manager)}</p>` : '<p class="wr-p">The FDH Bank Premiership season in review</p>'}<p class="wr-tap">Tap to begin →</p>`);
+  if (me) {
+    S_('g2', `<div class="wr-kicker">This season you scored</div>${big(me.total.toLocaleString())}<p class="wr-p">points over ${me.gameweeks} gameweeks</p><p class="wr-p">That's <b>${me.average}</b> a week on average.</p>`);
+    const pct = Math.max(1, Math.ceil((me.rank / Math.max(1, me.teams)) * 100));
+    S_('g3', `<div class="wr-kicker">You finished</div>${big(ord(me.rank))}<p class="wr-p">out of ${me.teams.toLocaleString()} managers</p><div class="wr-badge">Top ${pct}%</div>${me.gwWins ? `<p class="wr-p">and won <b>${me.gwWins}</b> gameweek${me.gwWins === 1 ? '' : 's'} outright 🥇</p>` : ''}`);
+    const mx = Math.max(1, ...me.history.map((h) => h.points));
+    S_('g4', `<div class="wr-kicker">Your best week</div>${me.best ? `${big(`${me.best.points}`)}<p class="wr-p">points in Gameweek ${me.best.number}</p>` : ''}
+      <div class="wr-bars">${me.history.map((h) => `<i style="height:${Math.max(3, (Math.max(0, h.points) / mx) * 100)}%" class="${me.best && h.gw === me.best.number ? 'hi' : me.worst && h.gw === me.worst.number ? 'lo' : ''}" title="GW${h.gw}: ${h.points}"></i>`).join('')}</div>
+      ${me.worst ? `<p class="wr-p small">Toughest: Gameweek ${me.worst.number} with ${me.worst.points} points.</p>` : ''}`);
+    if (me.mvp.length) S_('g5', `<div class="wr-kicker">Your MVP</div><h1 class="wr-h">${esc(me.mvp[0].name)}</h1><p class="wr-p">${esc(me.mvp[0].club)} · earned you <b>${me.mvp[0].pts}</b> points</p>
+      ${me.mvp.slice(1).map((x, i) => `<div class="wr-row"><span>${i + 2}</span><b>${esc(x.name)}</b><span>${x.pts} pts</span></div>`).join('')}`);
+    S_('g6', `<div class="wr-kicker">Captain's armband</div>${big(me.captainPoints)}<p class="wr-p">points from your captains</p>${me.bestCaptain ? `<p class="wr-p">Best call: <b>${esc(me.bestCaptain.name)}</b> in Gameweek ${me.bestCaptain.gw} — ${me.bestCaptain.pts} points</p>` : ''}`);
+    S_('g7', `<div class="wr-kicker">Wheeling and dealing</div>${big(me.transfers)}<p class="wr-p">transfer${me.transfers === 1 ? '' : 's'} made${me.hits ? ` · ${me.hits} points spent on hits` : ' · no points spent on hits 👏'}</p>
+      ${me.chips.length ? `<div class="wr-list">${me.chips.map((c) => `<div class="wr-row"><span>⚡</span><b>${chipName(c.chip)}</b><span>GW${c.gw} · ${c.points} pts</span></div>`).join('')}</div>` : '<p class="wr-p">You kept all your chips in the bag.</p>'}`);
+    S_('g8', `<div class="wr-kicker">Left on the bench</div>${big(me.bench)}<p class="wr-p">points sat on your bench this season</p><p class="wr-p small">${me.bench > 100 ? 'Ouch. Bench Boost next time? 😅' : me.bench > 40 ? 'Tough calls every week.' : 'Sharp team selection! 🎯'}</p>`);
+    if (me.leagues.length) S_('g9', `<div class="wr-kicker">Your leagues</div><div class="wr-list">${me.leagues.map((l) => `<div class="wr-row"><span>${l.rank === 1 ? '🏆' : l.rank === 2 ? '🥈' : l.rank === 3 ? '🥉' : ord(l.rank)}</span><b>${esc(l.name)}</b><span>${ord(l.rank)} of ${l.size}</span></div>`).join('')}</div>`);
+  }
+  if (a.champions) S_('gold', `<div class="wr-kicker">FDH Bank Premiership champions</div><div class="wr-trophy">🏆</div><h1 class="wr-h">${esc(a.champions.name)}</h1>
+    <p class="wr-p">${a.champions.pts} points · ${a.champions.w}W ${a.champions.d}D ${a.champions.l}L · ${a.champions.gf} goals</p>
+    ${a.relegated.length ? `<p class="wr-p small">Relegated: ${a.relegated.map((c) => esc(c.name)).join(', ')}</p>` : ''}`);
+  S_('g2', `<div class="wr-kicker">Season awards</div>
+    <div class="wr-award"><span>👟</span><div><small>Golden Boot</small>${pl(a.goldenBoot[0], ` · ${a.goldenBoot[0]?.goals ?? 0} goals`)}</div></div>
+    <div class="wr-award"><span>🎯</span><div><small>Playmaker</small>${pl(a.playmaker[0], ` · ${a.playmaker[0]?.assists ?? 0} assists`)}</div></div>
+    <div class="wr-award"><span>🧤</span><div><small>Golden Glove</small>${pl(a.goldenGlove[0], ` · ${a.goldenGlove[0]?.cs ?? 0} clean sheets`)}</div></div>`);
+  if (a.playerOfSeason[0]) S_('g5', `<div class="wr-kicker">Fantasy Player of the Season</div><div class="wr-trophy">⭐</div><h1 class="wr-h">${esc(a.playerOfSeason[0].name)}</h1><p class="wr-p">${esc(a.playerOfSeason[0].club)} · <b>${a.playerOfSeason[0].pts}</b> points</p>
+    ${a.playerOfSeason.slice(1).map((x, i) => `<div class="wr-row"><span>${i + 2}</span><b>${esc(x.name)}</b><span>${x.pts} pts</span></div>`).join('')}`);
+  if (a.teamOfSeason.length) S_('g3', `<div class="wr-kicker">Team of the Season</div><div class="wr-tos">${['GK', 'DEF', 'MID', 'FWD'].map((pos) => `<div>${a.teamOfSeason.filter((x) => x.position === pos).map((x) => `<span><b>${esc(x.name.split(' ').slice(-1)[0])}</b><small>${x.pts}</small></span>`).join('')}</div>`).join('')}</div>
+    <p class="wr-p small">${a.teamOfSeason.reduce((t, x) => t + x.pts, 0)} points between them</p>`);
+  if (a.managers.length) S_('g6', `<div class="wr-kicker">Manager of the Season</div><div class="wr-trophy">🥇</div><h1 class="wr-h">${esc(a.managers[0].team_name)}</h1><p class="wr-p">${esc(a.managers[0].manager)} · ${a.managers[0].total_points} points</p>
+    ${a.managers.slice(1).map((x, i) => `<div class="wr-row"><span>${i === 0 ? '🥈' : '🥉'}</span><b>${esc(x.team_name)}</b><span>${x.total_points} pts</span></div>`).join('')}`);
+  S_('g7', `<div class="wr-kicker">The season in numbers</div><div class="wr-nums">
+    <div><b>${a.totalGoals}</b><span>goals in ${a.matches} matches</span></div><div><b>${a.teamCount}</b><span>fantasy managers</span></div>
+    ${a.mostCaptained ? `<div><b>${esc(a.mostCaptained.name)}</b><span>most captained (${a.mostCaptained.n}×)</span></div>` : ''}
+    ${a.mostTransferredIn ? `<div><b>${esc(a.mostTransferredIn.name)}</b><span>most transferred in (${a.mostTransferredIn.n}×)</span></div>` : ''}
+    ${a.biggestRiser && Number(a.biggestRiser.rise) > 0 ? `<div><b>${esc(a.biggestRiser.name)}</b><span>biggest riser: K${money(a.biggestRiser.start_price)}m → K${money(a.biggestRiser.price)}m</span></div>` : ''}</div>`);
+  S_('g1', `<div class="wr-trophy">🎉</div><h1 class="wr-h">That's a wrap!</h1><p class="wr-p">Thanks for playing Maravvi Fantasy. See you next season.</p>
+    <button class="btn white wr-share" id="wrShare">Share my Wrapped</button><a class="btn outline wr-share" href="#/fantasy">Done</a>`);
+
+  let i = 0;
+  const ov = document.createElement('div');
+  ov.className = 'wr';
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); document.removeEventListener('keydown', key); if (location.hash.startsWith('#/wrapped')) location.hash = '#/fantasy'; };
+  const draw = () => {
+    const sl = slides[i];
+    ov.className = `wr ${sl.bg}`;
+    ov.innerHTML = `<div class="wr-prog">${slides.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'on' : ''}"></i>`).join('')}</div>
+      <button class="wr-x" aria-label="Close">×</button>
+      <div class="wr-slide">${sl.html}</div>
+      <button class="wr-nav prev" aria-label="Previous"></button><button class="wr-nav next" aria-label="Next"></button>`;
+    ov.querySelector('.wr-x').onclick = close;
+    ov.querySelector('.prev').onclick = () => { if (i > 0) { i--; draw(); } };
+    ov.querySelector('.next').onclick = () => { if (i < slides.length - 1) { i++; draw(); } };
+    const sh = ov.querySelector('#wrShare');
+    if (sh) {
+      ov.querySelector('.next').style.display = 'none';
+      sh.onclick = () => {
+        const text = me ? `My Maravvi Fantasy Season Wrapped: ${me.total} points, finished ${ord(me.rank)} of ${me.teams}${me.mvp[0] ? `, MVP ${me.mvp[0].name}` : ''}. ${location.origin}` : `Maravvi Fantasy Season Wrapped — ${location.origin}`;
+        if (navigator.share) navigator.share({ title: 'Maravvi Fantasy — Season Wrapped', text }).catch(() => {});
+        else { navigator.clipboard.writeText(text); toast('Copied — paste it anywhere.', 'ok'); }
+      };
+    }
+  };
+  const key = (e) => { if (e.key === 'ArrowRight' && i < slides.length - 1) { i++; draw(); } if (e.key === 'ArrowLeft' && i > 0) { i--; draw(); } if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  window.addEventListener('hashchange', () => ov.remove(), { once: true });
+  draw();
+  $app.innerHTML = `${pageHead('Season Wrapped')}<div class="fh-card center"><div style="font-size:3rem">🎁</div><div class="fh-name">Season Wrapped</div><p>Your season in review.</p><button class="fh-btn" id="wrOpen" style="border:0;width:100%;cursor:pointer">Play again</button></div>`;
+  document.getElementById('wrOpen').onclick = () => { i = 0; document.body.appendChild(ov); document.addEventListener('keydown', key); draw(); };
+}
+
 /* ======================= Price changes ======================= */
 async function pagePrices(gwArg) {
   const all = await api('/prices');
@@ -1757,11 +1855,10 @@ const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render
 async function admOverview(el) {
   const o = await api('/admin/overview');
   el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
-    <div class="card" style="margin-top:1rem"><h2>Build the season</h2><p class="muted small">Creates a home-and-away round-robin for all ${S.boot.clubs.length} clubs: ${Math.max(0, (S.boot.clubs.length - 1) * 2)} gameweeks of ${Math.floor(S.boot.clubs.length / 2)} matches, ${Math.max(0, (S.boot.clubs.length - 1) * 2)} games per club. Deadlines are set before kick-off. Only works when there are no fixtures yet — you can edit dates afterwards.</p>
-      <form id="gen" class="grid g4"><div><label>First matchday</label><input type="date" name="start_date" required></div>
-      <div><label>Days between rounds</label><input type="number" name="days_between" value="7" min="1"></div>
-      <div><label>Kick-off (Malawi time)</label><input type="time" name="kickoff_time" value="14:30"></div>
-      <div><label>Deadline (minutes before)</label><input type="number" name="deadline_minutes" value="90"></div>
+    <div class="card" style="margin-top:1rem"><h2>Build the season</h2><p class="muted small">Creates a home-and-away round-robin for all ${S.boot.clubs.length} clubs: ${Math.max(0, (S.boot.clubs.length - 1) * 2)} gameweeks of ${Math.floor(S.boot.clubs.length / 2)} matches, ${Math.max(0, (S.boot.clubs.length - 1) * 2)} games per club. Each gameweek runs Friday night to Sunday with kick-offs between 13:00 and 21:00 (Malawi time); the deadline is before the Friday game. Only works when there are no fixtures yet — afterwards you can move matches between gameweeks (double and blank gameweeks) under Fixtures.</p>
+      <form id="gen" class="grid g4"><div><label>First matchweekend</label><input type="date" name="start_date" required></div>
+      <div><label>Weeks between gameweeks</label><select name="days_between"><option value="7">Every weekend</option><option value="14">Every other weekend</option></select></div>
+      <div><label>Deadline (minutes before first kick-off)</label><input type="number" name="deadline_minutes" value="90"></div>
       <div><button class="btn" type="submit">Generate season</button></div></form>
       <p class="small" style="margin-top:1rem">${S.boot.gameweeks.length ? `Current season: <b>${S.boot.gameweeks.length} gameweeks</b>. ` : ''}<button class="btn sm red" id="delSeason" type="button" ${S.boot.gameweeks.length ? '' : 'disabled'}>Delete season</button></p></div>
     <div class="card"><h2>Weekly routine</h2><ol class="small">
@@ -1771,7 +1868,7 @@ async function admOverview(el) {
   document.getElementById('gen').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Generating…';
-    try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks of ${S.boot.clubs.length / 2} matches.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Generate season'; }
+    try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks of ${r.matchesPerGameweek} matches, starting Friday ${r.firstFriday}.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Generate season'; }
   };
   document.getElementById('delSeason').onclick = async () => {
     if (!(await ask('Delete the whole season?\n\nAll gameweeks, fixtures and results will be removed. Managers keep their squads.', { typeToConfirm: 'DELETE' }))) return;
@@ -1915,8 +2012,7 @@ async function admGameweeks(el) {
       <td>${g.is_finished ? '<span class="pill green">Finished</span>' : new Date(g.deadline) < new Date() ? '<span class="pill amber">In play</span>' : '<span class="pill">Upcoming</span>'}</td><td class="num">${g.avg ?? '–'}</td>
       <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save="${g.id}">Save</button><button class="btn sm ghost" data-sim="${g.id}">Simulate results</button><button class="btn sm ghost" data-recalc="${g.id}">Recalculate</button><button class="btn sm" data-final="${g.id}">Finalize</button><button class="btn sm red" data-del="${g.id}">×</button></td></tr>`).join('')}
     </table></div></div>
-    <div class="card"><h2>Add gameweek</h2><form id="ag" class="grid g4"><div><label>Number</label><input name="number" type="number" value="${(gws.at(-1)?.number || 0) + 1}" required></div>
-      <div><label>Name</label><input name="name" placeholder="Gameweek N"></div><div><label>Deadline</label><input name="deadline" type="datetime-local" required></div><div><label>&nbsp;</label><button class="btn" type="submit">Add</button></div></form></div>`;
+    <p class="tiny muted">The season has ${S.boot.seasonGameweeks} gameweeks (each club plays 30 matches, 8 per gameweek). Gameweeks finalize automatically 2 hours after their last match.</p>`;
   el.querySelectorAll('[data-save]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.save;
     try { await api(`/admin/gameweeks/${id}`, { method: 'PUT', body: { name: el.querySelector(`[data-name="${id}"]`).value, deadline: fromLocalInput(el.querySelector(`[data-dl="${id}"]`).value) } }); toast('Saved.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
@@ -1925,10 +2021,6 @@ async function admGameweeks(el) {
   el.querySelectorAll('[data-recalc]').forEach((b) => b.onclick = async () => { const r = await api(`/admin/gameweeks/${b.dataset.recalc}/recalculate`, { method: 'POST' }); toast(`Recalculated ${r.teams} teams.`, 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-final]').forEach((b) => b.onclick = async () => { if (!await ask('Finalize this gameweek?\n\nMake sure all results are in first.', { ok: 'Finalize', danger: false })) return; await api(`/admin/gameweeks/${b.dataset.final}/finalize`, { method: 'POST' }); toast('Gameweek finalized.', 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!await ask('Delete this gameweek?\n\nIts fixtures, results and everyone\'s picks for it are removed.')) return; await api(`/admin/gameweeks/${b.dataset.del}`, { method: 'DELETE' }); reloadAdmin(); });
-  document.getElementById('ag').onsubmit = async (e) => {
-    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.deadline = fromLocalInput(d.deadline);
-    try { await api('/admin/gameweeks', { method: 'POST', body: d }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
-  };
 }
 
 async function admFixtures(el) {
@@ -1937,9 +2029,13 @@ async function admFixtures(el) {
   const sel = S.admGw || S.boot.next || S.boot.current || (gws[0] && gws[0].number);
   const gw = gwByNum(sel);
   const clubOpts = (v) => S.boot.clubs.map((c) => `<option value="${c.id}" ${c.id === v ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const gwOpts = (v) => gws.map((g) => `<option value="${g.id}" ${g.id === v ? 'selected' : ''}>GW${g.number}</option>`).join('');
+  const dg = gwShape(sel);
   el.innerHTML = `<div class="card"><div class="card-head"><h2>Fixtures</h2><select id="g" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g.number === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>
-    <div class="table-wrap"><table><tr><th>Home</th><th>Away</th><th>Kick-off</th><th>Venue</th><th></th></tr>
-    ${S.fixtures.filter((f) => f.gw === sel).map((f) => `<tr data-f="${f.id}"><td><select data-k="home_club_id">${clubOpts(f.home_club_id)}</select></td><td><select data-k="away_club_id">${clubOpts(f.away_club_id)}</select></td>
+    ${dg.html}
+    <p class="tiny muted">Kick-offs must be between 13:00 and 21:00 (Malawi time). Change a match's gameweek to reschedule it — a club with two matches in one gameweek has a <b>double gameweek</b>, a club with none has a <b>blank</b>. The deadline follows the earliest kick-off.</p>
+    <div class="table-wrap"><table><tr><th>GW</th><th>Home</th><th>Away</th><th>Kick-off</th><th>Venue</th><th></th></tr>
+    ${S.fixtures.filter((f) => f.gw === sel).map((f) => `<tr data-f="${f.id}"><td><select data-k="gameweek_id">${gwOpts(f.gameweek_id)}</select></td><td><select data-k="home_club_id">${clubOpts(f.home_club_id)}</select></td><td><select data-k="away_club_id">${clubOpts(f.away_club_id)}</select></td>
       <td><input type="datetime-local" data-k="kickoff" value="${toLocalInput(f.kickoff)}"></td><td><input data-k="venue" value="${esc(f.venue || '')}"></td>
       <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save>Save</button><button class="btn sm red" data-del>×</button></td></tr>`).join('')}
     </table></div></div>
@@ -1949,9 +2045,9 @@ async function admFixtures(el) {
   el.querySelectorAll('tr[data-f]').forEach((tr) => {
     const id = tr.dataset.f;
     tr.querySelector('[data-save]').onclick = async () => {
-      const body = { gameweek_id: gw.id }; tr.querySelectorAll('[data-k]').forEach((i) => { body[i.dataset.k] = i.value; });
+      const body = {}; tr.querySelectorAll('[data-k]').forEach((i) => { body[i.dataset.k] = i.value; });
       body.kickoff = fromLocalInput(body.kickoff);
-      try { await api(`/admin/fixtures/${id}`, { method: 'PUT', body }); toast('Saved.', 'ok'); S.fixtures = null; } catch (x) { toast(x.message, 'err'); }
+      try { await api(`/admin/fixtures/${id}`, { method: 'PUT', body }); toast('Saved.', 'ok'); await refreshBoot(); S.fixtures = null; await ensureFixtures(); admFixtures(el); } catch (x) { toast(x.message, 'err'); }
     };
     tr.querySelector('[data-del]').onclick = async () => { if (await ask('Delete this fixture and its stats?')) { await api(`/admin/fixtures/${id}`, { method: 'DELETE' }); S.fixtures = null; admFixtures(el); } };
   });

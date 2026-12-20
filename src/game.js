@@ -48,10 +48,11 @@ async function rescorePlayers(db, gwId) {
        JOIN players p ON p.id = ps.player_id
        JOIN fixtures f ON f.id = ps.fixture_id
       WHERE f.gameweek_id = $1`, [gwId]);
-  for (const r of rows) {
-    const { total } = scoreStats(r, r.position);
-    if (total !== r.points) await db.query('UPDATE player_stats SET points=$1 WHERE id=$2', [total, r.id]);
-  }
+  const changed = rows.map((r) => [r.id, scoreStats(r, r.position).total, r.points]).filter(([, t, old]) => t !== old);
+  if (!changed.length) return;
+  const vals = changed.map((_, i) => `($${i * 2 + 1}::int, $${i * 2 + 2}::int)`).join(',');
+  await db.query(`UPDATE player_stats ps SET points = v.pts FROM (VALUES ${vals}) AS v(id, pts) WHERE ps.id = v.id`,
+    changed.flatMap(([id, t]) => [id, t]));
 }
 
 /* ---------------- Picks ---------------- */
@@ -276,14 +277,19 @@ async function endOfGameweek(db, gw) {
           AND ps.fixture_id IN (SELECT id FROM fixtures WHERE gameweek_id = ANY($1))
           LEFT JOIN fixtures f ON f.id = ps.fixture_id
         GROUP BY p.id`, [last3])).rows;
+      const ch = [];
       for (const r of perf) {
         const form = r.pts / last3.length;
         const step = priceStep(form, r.mins > 0, r.price, r.apps);
         const next = Math.min(PRICE_MAX, Math.max(PRICE_MIN, Math.round((Number(r.price) + step) * 10) / 10));
-        if (next === Number(r.price)) continue;
-        await db.query('UPDATE players SET price=$1 WHERE id=$2', [next, r.id]);
-        await db.query(`INSERT INTO price_changes (player_id, gameweek_id, old_price, new_price, form) VALUES ($1,$2,$3,$4,$5)
-          ON CONFLICT DO NOTHING`, [r.id, gw.id, r.price, next, Math.round(form * 10) / 10]);
+        if (next !== Number(r.price)) ch.push([r.id, Number(r.price), next, Math.round(form * 10) / 10]);
+      }
+      if (ch.length) {
+        const vals = ch.map((_, i) => `($${i * 4 + 1}::int, $${i * 4 + 2}::numeric, $${i * 4 + 3}::numeric, $${i * 4 + 4}::numeric)`).join(',');
+        const params = ch.flat();
+        await db.query(`UPDATE players p SET price = v.np FROM (VALUES ${vals}) AS v(id, op, np, form) WHERE p.id = v.id`, params);
+        await db.query(`INSERT INTO price_changes (player_id, gameweek_id, old_price, new_price, form)
+          SELECT v.id, ${Number(gw.id)}, v.op, v.np, v.form FROM (VALUES ${vals}) AS v(id, op, np, form) ON CONFLICT DO NOTHING`, params);
       }
     }
   }
@@ -309,6 +315,7 @@ async function saveResult(db, fixtureId, b) {
       [f.home_club_id, f.away_club_id])).rows.map((p) => [p.id, p.club_id]));
     await db.query('DELETE FROM player_stats WHERE fixture_id=$1', [f.id]);
     const int = (v) => Math.max(0, parseInt(v, 10) || 0);
+    const rows = [];
     for (const s of b.stats || []) {
       const club = clubOf[s.player_id];
       if (!club) continue;
@@ -322,11 +329,14 @@ async function saveResult(db, fixtureId, b) {
       if (!anything) continue;
       const conceded = s.goals_conceded !== undefined && s.goals_conceded !== ''
         ? int(s.goals_conceded) : (minutes ? (club === f.home_club_id ? as : hs) || 0 : 0);
-      await db.query(
-        `INSERT INTO player_stats (player_id, fixture_id, minutes, goals, assists, goals_conceded, saves, pens_saved,
-           pens_missed, yellow, red, own_goals, bonus) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [s.player_id, f.id, minutes, row.goals, row.assists, conceded, row.saves, row.pens_saved, row.pens_missed,
-          row.yellow, row.red, row.own_goals, row.bonus]);
+      rows.push([s.player_id, f.id, minutes, row.goals, row.assists, conceded, row.saves, row.pens_saved, row.pens_missed,
+        row.yellow, row.red, row.own_goals, row.bonus]);
+    }
+    if (rows.length) {
+      // One statement for the whole match
+      const vals = rows.map((r, i) => `(${r.map((_, k) => `$${i * 13 + k + 1}`).join(',')})`).join(',');
+      await db.query(`INSERT INTO player_stats (player_id, fixture_id, minutes, goals, assists, goals_conceded, saves, pens_saved,
+           pens_missed, yellow, red, own_goals, bonus) VALUES ${vals}`, rows.flat());
     }
     return f.gameweek_id;
 }

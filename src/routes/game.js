@@ -43,6 +43,8 @@ r.get('/bootstrap', wrap(async (req, res) => {
     current: st.current ? st.current.number : null,
     next: st.next ? st.next.number : null,
     totalTeams: entryCount,
+    seasonGameweeks: RULES.seasonGameweeks,
+    seasonComplete: st.all.length > 0 && st.all.filter((g) => g.number <= RULES.seasonGameweeks).every((g) => g.is_finished),
     serverTime: new Date().toISOString(),
   });
 }));
@@ -278,6 +280,91 @@ r.get('/players/:id', wrap(async (req, res) => {
     `SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id
       WHERE (f.home_club_id=$1 OR f.away_club_id=$1) AND NOT f.finished ORDER BY f.kickoff`, [p.club_id])).rows;
   res.json({ player: p, history, upcoming });
+}));
+
+/* ---------- Season Wrapped ---------- */
+r.get('/wrapped', wrap(async (req, res) => {
+  const { all } = await G.gameweekState();
+  const season = all.filter((g) => g.number <= RULES.seasonGameweeks);
+  const complete = season.length > 0 && season.every((g) => g.is_finished);
+  if (!complete && !(req.user && req.user.is_admin)) return res.status(403).json({ error: `Season Wrapped unlocks when Gameweek ${RULES.seasonGameweeks} is finished.` });
+
+  // ---- League awards
+  const top = async (sql) => (await query(sql)).rows;
+  const agg = `SELECT p.id, p.name, p.position, c.name AS club, c.short_name, SUM(ps.points)::int pts, SUM(ps.goals)::int goals, SUM(ps.assists)::int assists,
+      COUNT(*) FILTER (WHERE ps.minutes >= 60 AND ps.goals_conceded = 0)::int cs, SUM(ps.saves)::int saves, SUM(ps.minutes)::int mins
+    FROM player_stats ps JOIN players p ON p.id=ps.player_id JOIN clubs c ON c.id=p.club_id GROUP BY p.id, c.name, c.short_name`;
+  const fx = (await query('SELECT * FROM fixtures WHERE finished')).rows;
+  const clubs = (await query('SELECT id, name, short_name, color FROM clubs')).rows;
+  const table = Object.fromEntries(clubs.map((c) => [c.id, { ...c, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }]));
+  for (const f of fx) {
+    const h = table[f.home_club_id], a = table[f.away_club_id]; if (!h || !a) continue;
+    h.p++; a.p++; h.gf += f.home_score; h.ga += f.away_score; a.gf += f.away_score; a.ga += f.home_score;
+    if (f.home_score > f.away_score) { h.w++; a.l++; h.pts += 3; } else if (f.home_score < f.away_score) { a.w++; h.l++; a.pts += 3; } else { h.d++; a.d++; h.pts++; a.pts++; }
+  }
+  const standings = Object.values(table).sort((x, y) => y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf);
+  const awards = {
+    champions: standings[0] || null,
+    relegated: standings.slice(-3).reverse(),
+    goldenBoot: (await top(`SELECT * FROM (${agg}) x ORDER BY goals DESC, assists DESC LIMIT 3`)),
+    playmaker: (await top(`SELECT * FROM (${agg}) x ORDER BY assists DESC, goals DESC LIMIT 3`)),
+    goldenGlove: (await top(`SELECT * FROM (${agg}) x WHERE position='GK' ORDER BY cs DESC, saves DESC LIMIT 3`)),
+    playerOfSeason: (await top(`SELECT * FROM (${agg}) x ORDER BY pts DESC LIMIT 3`)),
+    totalGoals: fx.reduce((t, f) => t + f.home_score + f.away_score, 0), matches: fx.length,
+    managers: (await top(`SELECT e.user_id, e.team_name, u.name AS manager, e.total_points FROM entries e JOIN users u ON u.id=e.user_id ORDER BY e.total_points DESC LIMIT 3`)),
+    teamCount: (await query('SELECT COUNT(*)::int n FROM entries')).rows[0].n,
+    mostCaptained: (await top(`SELECT p.id, p.name, COUNT(*)::int n FROM picks pk JOIN players p ON p.id=pk.player_id WHERE pk.is_captain GROUP BY p.id ORDER BY n DESC LIMIT 1`))[0] || null,
+    mostTransferredIn: (await top(`SELECT p.id, p.name, COUNT(*)::int n FROM transfers t JOIN players p ON p.id=t.player_in GROUP BY p.id ORDER BY n DESC LIMIT 1`))[0] || null,
+    biggestRiser: (await top(`SELECT p.id, p.name, MIN(pc.old_price) AS start_price, p.price, (p.price - MIN(pc.old_price)) AS rise FROM price_changes pc JOIN players p ON p.id=pc.player_id GROUP BY p.id ORDER BY rise DESC LIMIT 1`))[0] || null,
+  };
+  // Team of the season: best XI by points (1 GK, 3+ DEF, 2+ MID, 1+ FWD)
+  const allP = await top(`SELECT * FROM (${agg}) x ORDER BY pts DESC`);
+  const by = (pos) => allP.filter((p) => p.position === pos);
+  const xi = [...by('GK').slice(0, 1), ...by('DEF').slice(0, 3), ...by('MID').slice(0, 2), ...by('FWD').slice(0, 1)];
+  const lim = { DEF: 5, MID: 5, FWD: 3 };
+  for (const p of allP) { if (xi.length >= 11) break; if (p.position !== 'GK' && !xi.includes(p) && xi.filter((x) => x.position === p.position).length < lim[p.position]) xi.push(p); }
+  awards.teamOfSeason = xi;
+
+  // ---- The manager's own season
+  let me = null;
+  const entry = req.user && (await query('SELECT * FROM entries WHERE user_id=$1', [req.user.id])).rows[0];
+  if (entry) {
+    const hist = (await query(`SELECT g.number, ge.points, ge.rank, ge.bench_points, ge.chip, ge.transfer_cost FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+      WHERE ge.user_id=$1 AND g.deadline <= NOW() ORDER BY g.number`, [req.user.id])).rows;
+    const rank = (await query('SELECT COUNT(*)::int + 1 r FROM entries WHERE total_points > $1', [entry.total_points])).rows[0].r;
+    const contrib = {}; let capPts = 0; let bestCap = null;
+    for (const g of season) {
+      if (g.number < entry.first_gw) continue;
+      const t = await G.teamGameweek({ query }, req.user.id, g);
+      if (!t) continue;
+      for (const pk of t.picks) {
+        if (pk.multiplier > 0) contrib[pk.player_id] = { name: pk.name, club: pk.club, position: pk.position, pts: (contrib[pk.player_id]?.pts || 0) + pk.points * pk.multiplier };
+        if (pk.multiplier > 1) { capPts += pk.points * pk.multiplier; if (!bestCap || pk.points * pk.multiplier > bestCap.pts) bestCap = { name: pk.name, gw: g.number, pts: pk.points * pk.multiplier }; }
+      }
+    }
+    const mvp = Object.entries(contrib).map(([id, v]) => ({ id: Number(id), ...v })).sort((a, b) => b.pts - a.pts);
+    const played = hist.filter((h) => h.number >= entry.first_gw);
+    const best = played.slice().sort((a, b) => b.points - a.points)[0] || null;
+    const worst = played.slice().sort((a, b) => a.points - b.points)[0] || null;
+    const transfers = (await query('SELECT COUNT(*)::int n FROM transfers WHERE user_id=$1', [req.user.id])).rows[0].n;
+    const leagues = (await query(`SELECT l.id, l.name, l.start_gw FROM leagues l JOIN league_members m ON m.league_id=l.id WHERE m.user_id=$1`, [req.user.id])).rows;
+    for (const l of leagues) {
+      const rows = (await query(`SELECT m.user_id, COALESCE(SUM(ge.points),0)::int t FROM league_members m
+        LEFT JOIN gw_entries ge ON ge.user_id=m.user_id LEFT JOIN gameweeks g ON g.id=ge.gameweek_id AND g.number >= $2
+        WHERE m.league_id=$1 GROUP BY m.user_id ORDER BY t DESC`, [l.id, l.start_gw])).rows;
+      l.rank = rows.findIndex((x) => x.user_id === req.user.id) + 1; l.size = rows.length;
+    }
+    me = {
+      team: entry.team_name, manager: req.user.name, total: entry.total_points, rank, teams: awards.teamCount,
+      gameweeks: played.length, average: played.length ? Math.round(entry.total_points / played.length) : 0,
+      best, worst, gwWins: played.filter((h) => h.rank === 1).length,
+      bench: played.reduce((t, h) => t + h.bench_points, 0), hits: played.reduce((t, h) => t + h.transfer_cost, 0), transfers,
+      chips: played.filter((h) => h.chip).map((h) => ({ chip: h.chip, gw: h.number, points: h.points })),
+      mvp: mvp.slice(0, 3), captainPoints: capPts, bestCaptain: bestCap, leagues,
+      history: played.map((h) => ({ gw: h.number, points: h.points })),
+    };
+  }
+  res.json({ complete, gameweeks: RULES.seasonGameweeks, awards, me });
 }));
 
 /* ---------- Price changes ---------- */

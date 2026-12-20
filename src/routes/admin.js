@@ -1,9 +1,10 @@
 const express = require('express');
 const { query, tx } = require('../db');
 const { requireAdmin } = require('../auth');
-const { RuleError } = require('../rules');
+const { RuleError, RULES } = require('../rules');
 const G = require('../game');
 const feed = require('../feed');
+const SCHED = require('../schedule');
 
 const r = express.Router();
 r.use(requireAdmin);
@@ -94,6 +95,7 @@ r.post('/players/import', wrap(async (req, res) => {
 /* ---------- Gameweeks ---------- */
 r.post('/gameweeks', wrap(async (req, res) => {
   const { number, name, deadline } = req.body;
+  if (!(Number(number) >= 1 && Number(number) <= RULES.seasonGameweeks)) throw new RuleError(`The season has ${RULES.seasonGameweeks} gameweeks.`);
   const { rows } = await query('INSERT INTO gameweeks (number, name, deadline) VALUES ($1,$2,$3) RETURNING *',
     [number, name || `Gameweek ${number}`, deadline]);
   res.json(rows[0]);
@@ -110,75 +112,61 @@ r.delete('/gameweeks/:id', wrap(async (req, res) => {
 r.post('/gameweeks/:id/recalculate', wrap(async (req, res) => res.json(await G.computeGameweek(Number(req.params.id)))));
 r.post('/gameweeks/:id/finalize', wrap(async (req, res) => res.json(await G.computeGameweek(Number(req.params.id), { finalize: true }))));
 
-/** Build a double round-robin season: one gameweek per round. */
+/** Build a double round-robin season: 30 gameweeks, each Friday night to Sunday, kick-offs 13:00–21:00. */
 r.post('/generate-season', wrap(async (req, res) => {
-  const { start_date, days_between = 7, kickoff_time = '14:30', deadline_minutes = 90 } = req.body;
-  if (!start_date) throw new RuleError('Choose the first matchday date.');
+  const { start_date, days_between = 7, deadline_minutes = 90 } = req.body;
+  if (!start_date) throw new RuleError('Choose the first matchweek.');
   const clubs = (await query('SELECT id FROM clubs ORDER BY id')).rows.map((c) => c.id);
   if (clubs.length < 2) throw new RuleError('Add clubs first.');
-  const teams = clubs.length % 2 ? [...clubs, null] : [...clubs];
-  const rounds = [];
-  const n = teams.length;
-  const arr = [...teams];
-  for (let r = 0; r < n - 1; r++) {
-    const games = [];
-    for (let i = 0; i < n / 2; i++) {
-      const a = arr[i]; const b = arr[n - 1 - i];
-      if (a && b) games.push(r % 2 ? [b, a] : [a, b]);
-    }
-    rounds.push(games);
-    arr.splice(1, 0, arr.pop()); // rotate all but the first
-  }
-  const second = rounds.map((g) => g.map(([h, a]) => [a, h]));
-  const all = [...rounds, ...second];
+  const plan = SCHED.planSeason(clubs, start_date, { daysBetween: days_between, deadlineMinutes: Number(deadline_minutes) || 90 });
   await tx(async (db) => {
-    // One season build at a time; the check runs inside the lock so repeat clicks can't duplicate
     await db.query('SELECT pg_advisory_xact_lock(424242)');
     const existing = (await db.query('SELECT COUNT(*)::int n FROM fixtures')).rows[0].n;
     if (existing) throw new RuleError('The season already has fixtures. Delete the season first to regenerate it.');
-    const [hh, mm] = kickoff_time.split(':').map(Number);
-    for (let i = 0; i < all.length; i++) {
-      const day = new Date(`${start_date}T00:00:00+02:00`); // Malawi time (CAT)
-      day.setUTCDate(day.getUTCDate() + i * Number(days_between));
-      const kickoff = new Date(day.getTime() + (hh * 60 + mm) * 60000);
-      const deadline = new Date(kickoff.getTime() - deadline_minutes * 60000);
+    for (const gwp of plan) {
       const gw = (await db.query(
         `INSERT INTO gameweeks (number, name, deadline) VALUES ($1,$2,$3)
          ON CONFLICT (number) DO UPDATE SET deadline=EXCLUDED.deadline RETURNING id`,
-        [i + 1, `Gameweek ${i + 1}`, deadline])).rows[0];
-      // All of the round's matches in one statement
-      const vals = []; const params = [];
-      all[i].forEach(([h, a], k) => { vals.push(`($1,$${k * 2 + 3},$${k * 2 + 4},$2)`); params.push(h, a); });
-      await db.query(`INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ${vals.join(',')}`,
-        [gw.id, kickoff, ...params]);
+        [gwp.number, `Gameweek ${gwp.number}`, gwp.deadline])).rows[0];
+      const vals = []; const params = [gw.id];
+      gwp.fixtures.forEach((f, k) => { vals.push(`($1,$${k * 3 + 2},$${k * 3 + 3},$${k * 3 + 4})`); params.push(f.home, f.away, f.kickoff); });
+      await db.query(`INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ${vals.join(',')}`, params);
     }
   });
-  res.json({ ok: true, gameweeks: all.length });
+  res.json({ ok: true, gameweeks: plan.length, matchesPerGameweek: plan[0] ? plan[0].fixtures.length : 0, firstFriday: SCHED.fridayOf(start_date) });
 }));
 
-/** Remove every gameweek and fixture (teams and squads stay; line-ups are rebuilt from squads). */
-r.delete('/season', wrap(async (req, res) => {
-  await tx(async (db) => {
-    await db.query('DELETE FROM gameweeks');
-    await db.query('UPDATE entries SET first_gw = 1, ft_gw = 1, free_transfers = 0, total_points = 0');
-  });
-  res.json({ ok: true });
-}));
+/** Keep a gameweek's deadline 90 minutes before its first kick-off (only while it hasn't started). */
+async function syncDeadline(gwId) {
+  await query(`UPDATE gameweeks g SET deadline = sub.first - INTERVAL '90 minutes'
+    FROM (SELECT MIN(kickoff) AS first FROM fixtures WHERE gameweek_id=$1) sub
+    WHERE g.id=$1 AND sub.first IS NOT NULL AND g.deadline > NOW() AND sub.first - INTERVAL '90 minutes' > NOW()`, [gwId]);
+}
+function checkKickoff(k) {
+  if (!k || isNaN(new Date(k))) throw new RuleError('Choose a kick-off date and time.');
+  if (!SCHED.kickoffAllowed(k)) throw new RuleError('Kick-off must be between 13:00 and 21:00 (Malawi time).');
+}
 
 /* ---------- Fixtures & results ---------- */
 r.post('/fixtures', wrap(async (req, res) => {
   const { gameweek_id, home_club_id, away_club_id, kickoff, venue } = req.body;
-  if (home_club_id === away_club_id) throw new RuleError('A club cannot play itself.');
+  if (String(home_club_id) === String(away_club_id)) throw new RuleError('A club cannot play itself.');
+  checkKickoff(kickoff);
   const { rows } = await query(
     'INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff, venue) VALUES ($1,$2,$3,$4,$5) RETURNING *',
     [gameweek_id, home_club_id, away_club_id, kickoff, venue || null]);
+  await syncDeadline(gameweek_id);
   res.json(rows[0]);
 }));
 r.put('/fixtures/:id', wrap(async (req, res) => {
   const { gameweek_id, home_club_id, away_club_id, kickoff, venue } = req.body;
+  if (String(home_club_id) === String(away_club_id)) throw new RuleError('A club cannot play itself.');
+  checkKickoff(kickoff);
+  const before = (await query('SELECT gameweek_id FROM fixtures WHERE id=$1', [req.params.id])).rows[0];
   const { rows } = await query(
     'UPDATE fixtures SET gameweek_id=$1, home_club_id=$2, away_club_id=$3, kickoff=$4, venue=$5 WHERE id=$6 RETURNING *',
     [gameweek_id, home_club_id, away_club_id, kickoff, venue || null, req.params.id]);
+  await syncDeadline(gameweek_id); if (before && String(before.gameweek_id) !== String(gameweek_id)) await syncDeadline(before.gameweek_id);
   res.json(rows[0]);
 }));
 r.delete('/fixtures/:id', wrap(async (req, res) => {
@@ -268,8 +256,8 @@ async function simulateKnocks(gw) {
   return { injured, doubtful };
 }
 
-r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
-  const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [req.params.id])).rows[0];
+async function simulateGameweek(gwId) {
+  const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [gwId])).rows[0];
   if (!gw) throw new RuleError('Gameweek not found.');
   const players = (await query('SELECT * FROM players')).rows;
   let done = 0;
@@ -293,7 +281,11 @@ r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
   });
   const knocks = await simulateKnocks(gw);
   await G.computeGameweek(gw.id);
-  res.json({ ok: true, simulated: done, ...knocks });
+  return { simulated: done, ...knocks };
+}
+
+r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
+  res.json({ ok: true, ...(await simulateGameweek(req.params.id)) });
 }));
 
 /* ---------- Automatic data feed ---------- */

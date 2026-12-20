@@ -69,26 +69,12 @@ async function main() {
     const fx = (await query('SELECT COUNT(*)::int n FROM fixtures')).rows[0].n;
     if (fx) console.log('Fixtures already exist; skipping season.');
     else {
-      // Reuse the admin generator logic via a tiny inline copy
-      const clubs = (await query('SELECT id FROM clubs ORDER BY id')).rows.map((c) => c.id);
-      const arr = clubs.length % 2 ? [...clubs, null] : [...clubs];
-      const n = arr.length; const rounds = [];
-      for (let r = 0; r < n - 1; r++) {
-        const g = [];
-        for (let k = 0; k < n / 2; k++) { const a = arr[k], b = arr[n - 1 - k]; if (a && b) g.push(r % 2 ? [b, a] : [a, b]); }
-        rounds.push(g); arr.splice(1, 0, arr.pop());
+      const plan = require('../src/schedule').planSeason((await query('SELECT id FROM clubs ORDER BY id')).rows.map((c) => c.id), start);
+      for (const g of plan) {
+        const gw = (await query('INSERT INTO gameweeks (number, name, deadline) VALUES ($1,$2,$3) RETURNING id', [g.number, `Gameweek ${g.number}`, g.deadline])).rows[0];
+        for (const f of g.fixtures) await query('INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ($1,$2,$3,$4)', [gw.id, f.home, f.away, f.kickoff]);
       }
-      const all = [...rounds, ...rounds.map((g) => g.map(([h, a]) => [a, h]))];
-      for (let r = 0; r < all.length; r++) {
-        const kickoff = new Date(`${start}T14:30:00+02:00`);
-        kickoff.setUTCDate(kickoff.getUTCDate() + r * 7);
-        const deadline = new Date(kickoff.getTime() - 90 * 60000);
-        const gw = (await query('INSERT INTO gameweeks (number, name, deadline) VALUES ($1,$2,$3) RETURNING id',
-          [r + 1, `Gameweek ${r + 1}`, deadline])).rows[0];
-        for (const [h, a] of all[r]) {
-          await query('INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ($1,$2,$3,$4)', [gw.id, h, a, kickoff]);
-        }
-      }
+      const all = plan;
       console.log(`Created ${all.length} gameweeks.`);
     }
   }

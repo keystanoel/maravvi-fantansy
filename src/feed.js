@@ -2,6 +2,7 @@
 // Set API_FOOTBALL_KEY in the environment. Everything else is discovered or kept in the settings table.
 const { query, tx } = require('./db');
 const G = require('./game');
+const { RULES } = require('./rules');
 
 const BASE = process.env.API_FOOTBALL_BASE || 'https://v3.football.api-sports.io';
 const KEY = () => process.env.API_FOOTBALL_KEY || '';
@@ -229,7 +230,7 @@ async function syncFixtures({ replace = false } = {}) {
   const rounds = {};
   for (const item of list) {
     const n = roundNumber(item.league.round);
-    if (!n) continue;
+    if (!n || n > RULES.seasonGameweeks) continue; // the season has 30 gameweeks; ignore play-offs/extra rounds
     (rounds[n] ||= []).push(item);
   }
   let upserted = 0, skipped = 0;
