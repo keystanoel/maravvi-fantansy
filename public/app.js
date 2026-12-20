@@ -836,13 +836,33 @@ function shareCode(l) {
   else { navigator.clipboard.writeText(text); toast('Invite copied.', 'ok'); }
 }
 
+async function overallOverview() {
+  const st = await api('/stats');
+  const m = st.managers;
+  const played = S.boot.gameweeks.filter((g) => new Date(g.deadline) <= Date.now() && g.avg != null);
+  if (!m.teams) return '';
+  const best = st.gwWinners.slice().sort((a, b) => b.points - a.points)[0];
+  const wins = {}; st.gwWinners.forEach((w) => { wins[w.user_id] = wins[w.user_id] || { ...w, n: 0 }; wins[w.user_id].n++; });
+  const most = Object.values(wins).sort((a, b) => b.n - a.n)[0];
+  const tile = (v, l) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  return `<div class="grid g4" style="margin-bottom:1rem">${tile(m.teams, 'Managers')}${tile(m.top_total ?? 0, 'Leader\'s points')}${tile(m.avg_total ?? 0, 'Average total')}${tile(best ? best.points : '–', 'Best gameweek score')}</div>
+    <div class="grid g2">
+      <div class="card"><h2>Points per gameweek</h2>${lineChart('ovChart', played.map((g) => g.number), [{ name: 'Average', values: played.map((g) => g.avg) }, { name: 'Highest', values: played.map((g) => g.highest) }].concat(st.myHistory.length ? [{ name: 'You', values: played.map((g) => (st.myHistory.find((h) => h.gw === g.number) || {}).points ?? null) }] : []))}</div>
+      <div class="card"><h2>Gameweek winners</h2>${st.gwWinners.length ? `<div class="table-wrap" style="max-height:260px"><table><tr><th>GW</th><th>Team</th><th class="num">Pts</th></tr>
+        ${st.gwWinners.slice().reverse().map((w) => `<tr class="click" data-href="#/points/${w.user_id}/${w.gw}"><td>${w.gw}</td><td><b>${esc(w.team_name)}</b><div class="tiny muted">${esc(w.manager)}</div></td><td class="num"><b>${w.points}</b></td></tr>`).join('')}</table></div>
+        ${most && most.n > 1 ? `<p class="small">Most gameweek wins: <b>${esc(most.team_name)}</b> (${most.n})</p>` : ''}` : '<p class="muted small">No gameweeks played yet.</p>'}</div>
+    </div>`;
+}
+
 async function pageLeague(id, pageArg) {
   const page = Number(pageArg) || 1;
   const d = await api(id === 'overall' ? `/leagues/overall?page=${page}` : `/leagues/${id}?page=${page}`);
+  const overview = id === 'overall' && page === 1 ? await overallOverview() : '';
   const l = d.league;
   const isOwner = S.me && l.owner_id === S.me.id;
   $app.innerHTML = `<div class="card-head"><div><h1>${esc(l.name)}</h1><div class="muted small">Scoring from Gameweek ${l.start_gw}${l.code ? ` · Code <b>${l.code}</b>` : ''}</div></div>
       <div class="inline">${l.code ? '<button class="btn ghost sm" id="share">Invite</button>' : ''}${id !== 'overall' && !isOwner ? '<button class="btn ghost sm" id="leave">Leave</button>' : ''}${isOwner ? '<button class="btn red sm" id="del">Delete</button>' : ''}</div></div>
+    ${overview}${overview ? '<h2>Standings</h2>' : ''}
     <div class="card flush"><div class="table-wrap"><table><tr><th class="num">Rank</th><th>Team & manager</th><th class="num">GW</th><th class="num">Total</th>${isOwner ? '<th></th>' : ''}</tr>
       ${d.standings.map((s) => `<tr class="click ${S.me && s.user_id === S.me.id ? 'me' : ''}" data-href="#/points/${s.user_id}"><td class="num">${s.rank}</td><td><b>${esc(s.team_name)}</b><div class="tiny muted">${esc(s.manager)}</div></td><td class="num">${s.gw_points}</td><td class="num"><b>${s.total}</b></td>
         ${isOwner ? `<td>${s.user_id !== S.me.id ? `<button class="btn ghost sm" data-kick="${s.user_id}">Remove</button>` : ''}</td>` : ''}</tr>`).join('') || '<tr><td colspan="4" class="muted">No teams yet.</td></tr>'}
@@ -1053,6 +1073,71 @@ function lineChart(id, labels, series, { height = 220 } = {}) {
     <line class="cross" y1="${T}" y2="${H - B}" style="display:none"/>${lines}</svg><div class="tip"></div></div></div>`;
 }
 
+/** Vertical bars for a series over gameweeks. */
+function vbarsHTML(items, { fmt = (v) => v } = {}) {
+  if (!items.length) return '<p class="muted small">No data yet.</p>';
+  const mx = Math.max(1, ...items.map((i) => i.value));
+  return `<div class="vbars">${items.map((i) => `<div class="vb" style="height:${Math.max(2, (i.value / mx) * 100)}%" title="${esc(i.title || i.label)}: ${fmt(i.value)}"><b>${fmt(i.value)}</b><span>${esc(i.label)}</span></div>`).join('')}</div>`;
+}
+
+/** Season overview of the real league, from results and player stats. */
+function leagueOverview(players) {
+  const fx = S.fixtures;
+  const done = fx.filter((f) => f.finished && f.home_score != null);
+  const n = done.length;
+  const goals = done.reduce((t, f) => t + f.home_score + f.away_score, 0);
+  const homeW = done.filter((f) => f.home_score > f.away_score).length;
+  const awayW = done.filter((f) => f.home_score < f.away_score).length;
+  const draws = n - homeW - awayW;
+  const pct = (x) => (n ? Math.round((x / n) * 100) : 0);
+  const sum = (k) => players.reduce((t, p) => t + (p[k] || 0), 0);
+  const cs = done.reduce((t, f) => t + (f.home_score === 0 ? 1 : 0) + (f.away_score === 0 ? 1 : 0), 0);
+  const btts = done.filter((f) => f.home_score > 0 && f.away_score > 0).length;
+  const over25 = done.filter((f) => f.home_score + f.away_score > 2).length;
+  const goalless = done.filter((f) => f.home_score + f.away_score === 0).length;
+  const name = (f) => `${C(f.home_club_id).name} ${f.home_score}–${f.away_score} ${C(f.away_club_id).name}`;
+  const biggest = done.slice().sort((a, b) => Math.abs(b.home_score - b.away_score) - Math.abs(a.home_score - a.away_score) || (b.home_score + b.away_score) - (a.home_score + a.away_score))[0];
+  const highest = done.slice().sort((a, b) => (b.home_score + b.away_score) - (a.home_score + a.away_score))[0];
+  const byGw = {};
+  done.forEach((f) => { (byGw[f.gw] ||= { goals: 0, n: 0 }); byGw[f.gw].goals += f.home_score + f.away_score; byGw[f.gw].n++; });
+  const gwItems = Object.entries(byGw).sort((a, b) => a[0] - b[0]).map(([g, v]) => ({ label: g, title: `Gameweek ${g}`, value: v.goals }));
+  const bestGw = gwItems.slice().sort((a, b) => b.value - a.value)[0];
+  const table = computeTable(fx);
+  const att = table.slice().sort((a, b) => b.gf - a.gf)[0], def = table.slice().sort((a, b) => a.ga - b.ga)[0];
+  // Longest unbeaten run (current) per club
+  const runs = S.boot.clubs.map((c) => {
+    const res = done.filter((f) => f.home_club_id === c.id || f.away_club_id === c.id).sort((a, b) => new Date(b.kickoff) - new Date(a.kickoff));
+    let k = 0; for (const f of res) { const gf = f.home_club_id === c.id ? f.home_score : f.away_score, ga = f.home_club_id === c.id ? f.away_score : f.home_score; if (gf >= ga) k++; else break; }
+    return { c, k };
+  }).sort((a, b) => b.k - a.k)[0];
+  const tile = (v, l) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const ts = (k) => players.filter((p) => p[k] > 0).sort((a, b) => b[k] - a[k])[0];
+  const topG = ts('goals'), topA = ts('assists'), topC = players.filter((p) => p.position === 'GK' && p.clean_sheets).sort((a, b) => b.clean_sheets - a.clean_sheets)[0];
+  if (!n) return '<div class="card empty-state">League stats appear once matches have been played.</div>';
+  return `<div class="grid g4" style="margin-bottom:1rem">
+      ${tile(`${n}<span class="small muted"> / ${fx.length}</span>`, 'Matches played')}
+      ${tile(goals, 'Goals')}${tile((goals / n).toFixed(2), 'Goals per match')}${tile(cs, 'Clean sheets')}
+      ${tile(sum('yellow'), `Yellow cards · ${(sum('yellow') / n).toFixed(2)} per match`)}${tile(sum('red'), 'Red cards')}
+      ${tile(sum('pens_missed') + sum('pens_saved'), 'Penalties missed or saved')}${tile(sum('own_goals'), 'Own goals')}</div>
+    <div class="grid g2">
+      <div class="card"><h2>Results</h2>
+        <div class="split-bar"><div style="width:${pct(homeW)}%" class="sb-h" title="Home wins ${homeW}"></div><div style="width:${pct(draws)}%" class="sb-d" title="Draws ${draws}"></div><div style="width:${pct(awayW)}%" class="sb-a" title="Away wins ${awayW}"></div></div>
+        <div class="legend-row" style="margin-top:.5rem"><span><i class="sb-h"></i>Home wins ${homeW} (${pct(homeW)}%)</span><span><i class="sb-d"></i>Draws ${draws} (${pct(draws)}%)</span><span><i class="sb-a"></i>Away wins ${awayW} (${pct(awayW)}%)</span></div>
+        <dl class="kv" style="margin-top:.8rem"><dt>Both teams scored</dt><dd>${btts} (${pct(btts)}%)</dd><dt>Over 2.5 goals</dt><dd>${over25} (${pct(over25)}%)</dd><dt>Goalless draws</dt><dd>${goalless} (${pct(goalless)}%)</dd></dl></div>
+      <div class="card"><h2>Records</h2><dl class="kv">
+        <dt>Biggest win</dt><dd><a href="#/match/${biggest.id}">${esc(name(biggest))}</a></dd>
+        <dt>Highest scoring</dt><dd><a href="#/match/${highest.id}">${esc(name(highest))}</a></dd>
+        <dt>Most goals in a gameweek</dt><dd>${bestGw ? `${bestGw.value} (Gameweek ${bestGw.label})` : '–'}</dd>
+        <dt>Best attack</dt><dd>${esc(att.club.name)} (${att.gf} scored)</dd>
+        <dt>Best defence</dt><dd>${esc(def.club.name)} (${def.ga} conceded)</dd>
+        <dt>Longest unbeaten run now</dt><dd>${runs && runs.k ? `${esc(runs.c.name)} (${runs.k} games)` : '–'}</dd>
+        <dt>Top scorer</dt><dd>${topG ? `<a style="cursor:pointer" data-info="${topG.id}">${esc(topG.name)}</a> (${topG.goals})` : '–'}</dd>
+        <dt>Most assists</dt><dd>${topA ? `<a style="cursor:pointer" data-info="${topA.id}">${esc(topA.name)}</a> (${topA.assists})` : '–'}</dd>
+        <dt>Most clean sheets (GK)</dt><dd>${topC ? `<a style="cursor:pointer" data-info="${topC.id}">${esc(topC.name)}</a> (${topC.clean_sheets})` : '–'}</dd></dl></div>
+    </div>
+    <div class="card"><h2>Goals per gameweek</h2>${vbarsHTML(gwItems)}</div>`;
+}
+
 async function pageStats(tab = 'leaders', arg) {
   const st = await api('/stats');
   if (!S.fixtures) S.fixtures = await api('/fixtures');
@@ -1066,7 +1151,7 @@ async function pageStats(tab = 'leaders', arg) {
       involvements: z('goals') + z('assists'), ppm: p.price ? Math.round((z('points') / p.price) * 10) / 10 : 0,
       per90: z('minutes') ? Math.round(((z('goals') + z('assists')) / z('minutes')) * 900) / 10 : 0 };
   });
-  const tabs = [['leaders', 'Leaders'], ['players', 'All players'], ['clubs', 'Clubs'], ['fantasy', 'Fantasy game'], ['dream', 'Team of the Week']];
+  const tabs = [['leaders', 'Leaders'], ['league', 'League overview'], ['players', 'All players'], ['clubs', 'Clubs'], ['fantasy', 'Fantasy game'], ['dream', 'Team of the Week']];
   const head = `<h1>Stats centre</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-go="#/stats/${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const sub = (p) => `${C(p.club_id).short_name} · ${p.position}`;
   const top = (key, n = 5, filter = () => true) => players.filter((p) => p[key] > 0 && filter(p)).sort((a, b) => b[key] - a[key] || b.total_points - a.total_points).slice(0, n)
@@ -1095,6 +1180,8 @@ async function pageStats(tab = 'leaders', arg) {
       ${card('Own goals', top('own_goals'))}
       ${card('Most expensive', top('price'), (v) => `MK ${money(v)}m`)}
     </div>`;
+  } else if (tab === 'league') {
+    body = leagueOverview(players);
   } else if (tab === 'players') {
     const f = S.statF || (S.statF = { pos: 'ALL', club: '', sort: 'total_points', q: '' });
     const cols = [['price', 'Price'], ['total_points', 'Pts'], ['form', 'Form'], ['ppm', 'Pts/£m'], ['selected_by', 'Sel%'], ['apps', 'Apps'], ['minutes', 'Min'],

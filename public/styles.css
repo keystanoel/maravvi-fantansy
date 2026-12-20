@@ -273,3 +273,7 @@ main .countdown span { background: var(--brand-light); color: var(--brand-dark);
   .shirt { width: 38px; height: 36px; }
 }
 .hb { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) auto; }
+.split-bar { display: flex; height: 22px; gap: 2px; border-radius: 6px; overflow: hidden; }
+.sb-h { background: #257de0; } .sb-d { background: #9aa3b2; } .sb-a { background: #f47230; }
+.vbars { margin-top: 1.6rem; }
+.vb { max-width: 56px; }

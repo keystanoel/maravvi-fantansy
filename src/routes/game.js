@@ -315,7 +315,11 @@ r.get('/stats', wrap(async (req, res) => {
   const myHistory = req.user ? (await query(`
     SELECT g.number AS gw, ge.points FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
      WHERE ge.user_id=$1 AND g.deadline <= NOW() ORDER BY g.number`, [req.user.id])).rows : [];
-  res.json({ players, gwPlayers, captains, chips, transfers, moves, managers, myHistory });
+  const gwWinners = (await query(`
+    SELECT g.number AS gw, ge.points, ge.user_id, e.team_name, u.name AS manager
+      FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id JOIN entries e ON e.user_id=ge.user_id JOIN users u ON u.id=ge.user_id
+     WHERE ge.rank = 1 AND g.deadline <= NOW() ORDER BY g.number, e.created_at`)).rows;
+  res.json({ players, gwPlayers, captains, chips, transfers, moves, managers, myHistory, gwWinners });
 }));
 
 /* ---------- Leagues ---------- */
