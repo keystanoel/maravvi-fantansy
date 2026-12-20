@@ -113,8 +113,6 @@ r.post('/gameweeks/:id/finalize', wrap(async (req, res) => res.json(await G.comp
 r.post('/generate-season', wrap(async (req, res) => {
   const { start_date, days_between = 7, kickoff_time = '14:30', deadline_minutes = 90 } = req.body;
   if (!start_date) throw new RuleError('Choose the first matchday date.');
-  const existing = (await query('SELECT COUNT(*)::int n FROM fixtures')).rows[0].n;
-  if (existing) throw new RuleError('Fixtures already exist. Delete gameweeks first to regenerate.');
   const clubs = (await query('SELECT id FROM clubs ORDER BY id')).rows.map((c) => c.id);
   if (clubs.length < 2) throw new RuleError('Add clubs first.');
   const teams = clubs.length % 2 ? [...clubs, null] : [...clubs];
@@ -133,6 +131,10 @@ r.post('/generate-season', wrap(async (req, res) => {
   const second = rounds.map((g) => g.map(([h, a]) => [a, h]));
   const all = [...rounds, ...second];
   await tx(async (db) => {
+    // One season build at a time; the check runs inside the lock so repeat clicks can't duplicate
+    await db.query('SELECT pg_advisory_xact_lock(424242)');
+    const existing = (await db.query('SELECT COUNT(*)::int n FROM fixtures')).rows[0].n;
+    if (existing) throw new RuleError('The season already has fixtures. Delete the season first to regenerate it.');
     const [hh, mm] = kickoff_time.split(':').map(Number);
     for (let i = 0; i < all.length; i++) {
       const day = new Date(`${start_date}T00:00:00+02:00`); // Malawi time (CAT)
@@ -143,13 +145,23 @@ r.post('/generate-season', wrap(async (req, res) => {
         `INSERT INTO gameweeks (number, name, deadline) VALUES ($1,$2,$3)
          ON CONFLICT (number) DO UPDATE SET deadline=EXCLUDED.deadline RETURNING id`,
         [i + 1, `Gameweek ${i + 1}`, deadline])).rows[0];
-      for (const [h, a] of all[i]) {
-        await db.query('INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ($1,$2,$3,$4)',
-          [gw.id, h, a, kickoff]);
-      }
+      // All of the round's matches in one statement
+      const vals = []; const params = [];
+      all[i].forEach(([h, a], k) => { vals.push(`($1,$${k * 2 + 3},$${k * 2 + 4},$2)`); params.push(h, a); });
+      await db.query(`INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ${vals.join(',')}`,
+        [gw.id, kickoff, ...params]);
     }
   });
   res.json({ ok: true, gameweeks: all.length });
+}));
+
+/** Remove every gameweek and fixture (teams and squads stay; line-ups are rebuilt from squads). */
+r.delete('/season', wrap(async (req, res) => {
+  await tx(async (db) => {
+    await db.query('DELETE FROM gameweeks');
+    await db.query('UPDATE entries SET first_gw = 1, ft_gw = 1, free_transfers = 0, total_points = 0');
+  });
+  res.json({ ok: true });
 }));
 
 /* ---------- Fixtures & results ---------- */

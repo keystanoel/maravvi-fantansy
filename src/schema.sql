@@ -149,3 +149,9 @@ CREATE INDEX IF NOT EXISTS idx_stats_fixture ON player_stats(fixture_id);
 CREATE INDEX IF NOT EXISTS idx_fixtures_gw ON fixtures(gameweek_id);
 CREATE INDEX IF NOT EXISTS idx_picks_gw ON picks(gameweek_id);
 CREATE INDEX IF NOT EXISTS idx_players_club ON players(club_id);
+
+-- Remove duplicate fixtures (same gameweek and clubs), keeping the newest, then prevent them
+DELETE FROM fixtures a USING fixtures b
+ WHERE a.gameweek_id = b.gameweek_id AND a.home_club_id = b.home_club_id
+   AND a.away_club_id = b.away_club_id AND a.id < b.id;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fixture ON fixtures(gameweek_id, home_club_id, away_club_id);

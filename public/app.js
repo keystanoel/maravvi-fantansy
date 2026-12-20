@@ -938,19 +938,26 @@ const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render
 async function admOverview(el) {
   const o = await api('/admin/overview');
   el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
-    <div class="card" style="margin-top:1rem"><h2>Build the season</h2><p class="muted small">Creates a home-and-away round-robin: one gameweek per round for all ${S.boot.clubs.length} clubs. Deadlines are set before kick-off. Only works when there are no fixtures yet — you can edit dates afterwards.</p>
+    <div class="card" style="margin-top:1rem"><h2>Build the season</h2><p class="muted small">Creates a home-and-away round-robin for all ${S.boot.clubs.length} clubs: ${Math.max(0, (S.boot.clubs.length - 1) * 2)} gameweeks of ${Math.floor(S.boot.clubs.length / 2)} matches, ${Math.max(0, (S.boot.clubs.length - 1) * 2)} games per club. Deadlines are set before kick-off. Only works when there are no fixtures yet — you can edit dates afterwards.</p>
       <form id="gen" class="grid g4"><div><label>First matchday</label><input type="date" name="start_date" required></div>
       <div><label>Days between rounds</label><input type="number" name="days_between" value="7" min="1"></div>
       <div><label>Kick-off (Malawi time)</label><input type="time" name="kickoff_time" value="14:30"></div>
       <div><label>Deadline (minutes before)</label><input type="number" name="deadline_minutes" value="90"></div>
-      <div><button class="btn" type="submit">Generate season</button></div></form></div>
+      <div><button class="btn" type="submit">Generate season</button></div></form>
+      <p class="small" style="margin-top:1rem">${S.boot.gameweeks.length ? `Current season: <b>${S.boot.gameweeks.length} gameweeks</b>. ` : ''}<button class="btn sm red" id="delSeason" type="button" ${S.boot.gameweeks.length ? '' : 'disabled'}>Delete season</button></p></div>
     <div class="card"><h2>Weekly routine</h2><ol class="small">
       <li>Before the deadline: update player prices, injuries and news under <b>Players</b>.</li>
       <li>After each match: open <b>Results & stats</b>, enter the score and player stats. Points update live for every team.</li>
       <li>When all matches are done: <b>Gameweeks → Finalize</b>.</li></ol></div>`;
   document.getElementById('gen').onsubmit = async (e) => {
     e.preventDefault();
-    try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
+    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Generating…';
+    try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks of ${S.boot.clubs.length / 2} matches.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Generate season'; }
+  };
+  document.getElementById('delSeason').onclick = async () => {
+    if (!confirm('Delete ALL gameweeks, fixtures and results? Managers keep their squads.')) return;
+    if (prompt('Type DELETE to confirm') !== 'DELETE') return;
+    try { await api('/admin/season', { method: 'DELETE' }); toast('Season deleted.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
   };
 }
 
