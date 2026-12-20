@@ -120,7 +120,7 @@ const ICONS = {
 const SECTION = {
   '': '', fantasy: 'fantasy', team: 'fantasy', transfers: 'fantasy', points: 'fantasy', leagues: 'fantasy', league: 'fantasy', history: 'fantasy', create: 'fantasy', fdr: 'fantasy',
   season: 'season', table: 'season', fixtures: 'season', results: 'season', match: 'season',
-  stats: 'season', explore: 'season', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
+  stats: 'season', explore: 'season', about: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
 };
 
 function renderChrome() {
@@ -138,7 +138,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, news: pageNews, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, news: pageNews, about: pageAbout, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -404,7 +404,7 @@ async function pageFantasy() {
 function fantasyMenu() {
   return `<div class="menu-card">
     <a href="#/fixtures">Fixtures</a><a href="#/fdr">Fixture Difficulty Rating</a><a href="#/stats/players">Player Statistics</a>
-    <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a></div>
+    <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a><a href="#/about">About this app</a></div>
     <div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>${S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}<a href="#" data-logout>Log out</a></div>`;
 }
 function bindLogout() {
@@ -1636,6 +1636,27 @@ async function pageStats(tab = 'leaders', arg) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'maravvi-fantasy-player-stats.csv'; a.click();
     };
   }
+}
+
+/* ======================= About ======================= */
+function pageAbout() {
+  const v = (document.querySelector('meta[name=app-version]') || {}).content || '';
+  $app.innerHTML = `<div class="about">
+    <div class="fh-card about-hero"><span class="fh-crest">M</span><div><div class="fh-name">Maravvi Fantasy</div><div>Fantasy football for the FDH Bank Premiership</div></div></div>
+    <div class="card"><h2>About this app</h2>
+      <p>Maravvi Fantasy lets you pick 15 players from Malawi's top flight, choose a captain each gameweek and score points from real match performances. Compete in the overall table and in private leagues with friends.</p>
+      <ul class="about-list">
+        <li>Pick Team, Transfers and chips (Wildcard, Bench Boost, Triple Captain)</li>
+        <li>Live scores, match timelines and automatic fantasy points</li>
+        <li>Log table, fixtures, results and fixture difficulty</li>
+        <li>Stats centre, Team of the Week and private leagues</li>
+        <li>League and fantasy news with highlights</li>
+      </ul></div>
+    <div class="card"><h2>Created by</h2>
+      <a class="creator" href="https://noel.easytechlimited.com" target="_blank" rel="noopener"><span class="fh-crest">NK</span><span><b>Noel Owen Kakhobwe</b><span class="muted small">Designed and coded this app · noel.easytechlimited.com ↗</span></span></a></div>
+    <div class="card"><h2>Use it like an app</h2>
+      <p class="small">On your phone, open the browser menu and choose <b>Add to Home screen</b> (Android) or <b>Share → Add to Home Screen</b> (iPhone). Maravvi Fantasy then opens full screen like any other app.</p></div>
+    <p class="center tiny muted">© 2026 Maravvi Fantasy${v ? ` · version ${esc(v)}` : ''}</p></div>`;
 }
 
 /* ======================= Rules ======================= */
