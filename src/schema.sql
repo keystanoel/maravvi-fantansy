@@ -205,3 +205,21 @@ CREATE TABLE IF NOT EXISTS price_changes (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (player_id, gameweek_id)
 );
+
+-- ---------- Seasons (archive of closed seasons) ----------
+CREATE TABLE IF NOT EXISTS seasons (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  started_at TIMESTAMPTZ,
+  closed_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  summary    JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS season_results (
+  season_id INT NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+  user_id   INT REFERENCES users(id) ON DELETE SET NULL,
+  team_name TEXT NOT NULL,
+  manager   TEXT NOT NULL,
+  points    INT NOT NULL,
+  rank      INT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_season_results ON season_results(season_id, rank);

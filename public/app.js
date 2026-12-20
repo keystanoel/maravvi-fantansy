@@ -120,7 +120,7 @@ const ICONS = {
 const SECTION = {
   '': '', fantasy: 'fantasy', team: 'fantasy', transfers: 'fantasy', points: 'fantasy', leagues: 'fantasy', league: 'fantasy', history: 'fantasy', create: 'fantasy', fdr: 'fantasy',
   season: 'season', table: 'season', fixtures: 'season', results: 'season', match: 'season',
-  stats: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', wrapped: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
+  stats: 'season', seasons: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', wrapped: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
 };
 
 function renderChrome() {
@@ -138,7 +138,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -430,7 +430,7 @@ async function pageSeason() {
     <div class="card"><input id="xq" placeholder="Search players and clubs" autocomplete="off"><div id="xres"></div></div>
     ${live.length ? `<div class="card"><h2><span class="pill red">● Live</span> Matches now</h2>${live.map(fixtureRow).join('')}</div>` : ''}
     <div class="split">
-      <div><div class="menu-card"><h2>League</h2><a href="#/table">Log table</a><a href="#/fixtures">Fixtures</a><a href="#/results">Results</a><a href="#/stats/league">League overview</a><a href="#/stats/clubs">Club stats</a></div>
+      <div><div class="menu-card"><h2>League</h2><a href="#/table">Log table</a><a href="#/fixtures">Fixtures</a><a href="#/results">Results</a><a href="#/stats/league">League overview</a><a href="#/stats/clubs">Club stats</a><a href="#/seasons">Past seasons</a></div>
         <div class="menu-card"><h2>Stats</h2><a href="#/stats/leaders">Player leaders</a><a href="#/stats/players">All player statistics</a><a href="#/stats/dream">Team of the Week</a><a href="#/stats/fantasy">Fantasy game stats</a><a href="#/fdr">Fixture Difficulty Rating</a></div></div>
       <div>${miniTable() || '<div class="card muted">The table appears once matches have been played.</div>'}</div>
     </div>`;
@@ -1853,27 +1853,79 @@ async function pageAdmin(tab = 'overview') {
 const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render(); };
 
 async function admOverview(el) {
-  const o = await api('/admin/overview');
+  const [o, se] = await Promise.all([api('/admin/overview'), api('/admin/seasons')]);
+  const c = se.current;
+  const statusPill = { none: '<span class="pill">No season</span>', upcoming: '<span class="pill amber">Scheduled</span>', running: '<span class="pill green">Running</span>', closed: '<span class="pill">Closed</span>' }[c.status];
+  const canAdd = c.status === 'none' || c.status === 'closed';
+  const nGw = S.boot.seasonGameweeks;
   el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
-    <div class="card" style="margin-top:1rem"><h2>Build the season</h2><p class="muted small">Creates a home-and-away round-robin for all ${S.boot.clubs.length} clubs: ${Math.max(0, (S.boot.clubs.length - 1) * 2)} gameweeks of ${Math.floor(S.boot.clubs.length / 2)} matches, ${Math.max(0, (S.boot.clubs.length - 1) * 2)} games per club. Each gameweek runs Friday night to Sunday with kick-offs between 13:00 and 21:00 (Malawi time); the deadline is before the Friday game. Only works when there are no fixtures yet — afterwards you can move matches between gameweeks (double and blank gameweeks) under Fixtures.</p>
-      <form id="gen" class="grid g4"><div><label>First matchweekend</label><input type="date" name="start_date" required></div>
-      <div><label>Weeks between gameweeks</label><select name="days_between"><option value="7">Every weekend</option><option value="14">Every other weekend</option></select></div>
-      <div><label>Deadline (minutes before first kick-off)</label><input type="number" name="deadline_minutes" value="90"></div>
-      <div><button class="btn" type="submit">Generate season</button></div></form>
-      <p class="small" style="margin-top:1rem">${S.boot.gameweeks.length ? `Current season: <b>${S.boot.gameweeks.length} gameweeks</b>. ` : ''}<button class="btn sm red" id="delSeason" type="button" ${S.boot.gameweeks.length ? '' : 'disabled'}>Delete season</button></p></div>
+    <div class="card" style="margin-top:1rem"><h2>Current season</h2>
+      ${c.status === 'none' ? '<p class="muted">There is no season yet. Add one below.</p>' : `<dl class="kv"><dt>Season</dt><dd>${esc(c.name || 'Current season')} ${statusPill}</dd>
+        <dt>Gameweeks finished</dt><dd>${c.finished} of ${nGw}</dd><dt>Started</dt><dd>${fmtDate(c.startedAt)}</dd></dl>
+        <div class="inline" style="margin-top:.8rem">${c.status === 'closed' ? '<button class="btn ghost sm" id="archSeason">Archive season</button>' : ''}<button class="btn sm red" id="delSeason">Delete season</button></div>
+        <p class="tiny muted">${c.status === 'closed' ? 'Closed seasons are archived automatically (final table, awards and every manager\'s finish) when you add the next season. Delete removes it without archiving.' : 'Deleting removes all gameweeks, fixtures, results and managers\' teams for this season. Accounts, leagues, clubs and players stay.'}</p>`}
+    </div>
+    <div class="card"><h2>Add new season</h2>
+      ${canAdd ? `<p class="muted small">Creates ${nGw} gameweeks for all ${S.boot.clubs.length} clubs (home and away, ${Math.floor(S.boot.clubs.length / 2)} matches a gameweek). Each gameweek runs Friday night to Sunday with kick-offs between 13:00 and 21:00 (Malawi time); the deadline is before the Friday game.
+        ${c.status === 'closed' ? `<b>${esc(c.name || 'The closed season')} will be archived first</b> and managers pick new squads for the new season.` : ''}</p>
+      <form id="gen" class="grid g4"><div><label>Season name</label><input name="name" placeholder="e.g. 2027 season" maxlength="40"></div>
+      <div><label>First match weekend</label><input type="date" name="start_date" required></div>
+      <div><label>Gameweeks</label><select name="days_between"><option value="7">Every weekend</option><option value="14">Every other weekend</option></select></div>
+      <div><label>Deadline (minutes before)</label><input type="number" name="deadline_minutes" value="90"></div>
+      <div><button class="btn" type="submit">Add season</button></div></form>`
+      : `<p class="muted"><span class="pill amber">Not available</span> ${esc(c.name || 'The current season')} is still ${c.status === 'running' ? `running — ${c.finished} of ${nGw} gameweeks finished` : 'scheduled'}. A new season can be added once it has closed (all ${nGw} gameweeks finished) or been deleted.</p>`}
+    </div>
+    <div class="card"><h2>Past seasons</h2>${se.past.length ? `<div class="table-wrap"><table><tr><th>Season</th><th>Champions</th><th>Top manager</th><th class="num">Managers</th><th>Closed</th><th></th></tr>
+      ${se.past.map((p) => `<tr><td><a href="#/seasons">${esc(p.name)}</a></td><td>${esc(p.champions || '–')}</td><td>${esc(p.top_team || '–')}</td><td class="num">${p.managers}</td><td class="small">${new Date(p.closed_at).toLocaleDateString('en-GB')}</td>
+        <td><button class="btn sm red" data-delpast="${p.id}" data-name="${esc(p.name)}">Delete</button></td></tr>`).join('')}</table></div>` : '<p class="muted small">Closed seasons appear here once archived.</p>'}</div>
     <div class="card"><h2>Weekly routine</h2><ol class="small">
       <li>Before the deadline: update player prices, injuries and news under <b>Players</b>.</li>
       <li>After each match: open <b>Results & stats</b>, enter the score and player stats. Points update live for every team.</li>
-      <li>When all matches are done: <b>Gameweeks → Finalize</b>.</li></ol></div>`;
-  document.getElementById('gen').onsubmit = async (e) => {
+      <li>Gameweeks finalize automatically 2 hours after their last match (or use <b>Gameweeks → Finalize</b>).</li></ol></div>`;
+  const gen = document.getElementById('gen');
+  if (gen) gen.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Generating…';
-    try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks of ${r.matchesPerGameweek} matches, starting Friday ${r.firstFriday}.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Generate season'; }
+    if (c.status === 'closed' && !(await ask(`Start a new season?\n\n${c.name || 'The closed season'} will be archived (final table, awards and every manager's finish) and managers will pick new squads.`, { ok: 'Add season', danger: false }))) return;
+    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Creating…';
+    try {
+      const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      toast(`${r.name}: ${r.gameweeks} gameweeks created${r.archived ? `, ${r.archived.name} archived` : ''}.`, 'ok'); reloadAdmin();
+    } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Add season'; }
   };
-  document.getElementById('delSeason').onclick = async () => {
-    if (!(await ask('Delete the whole season?\n\nAll gameweeks, fixtures and results will be removed. Managers keep their squads.', { typeToConfirm: 'DELETE' }))) return;
+  const del = document.getElementById('delSeason');
+  if (del) del.onclick = async () => {
+    if (!(await ask(`Delete ${c.name || 'the current season'}?\n\nAll gameweeks, fixtures, results and managers' teams for this season are removed${c.status === 'closed' ? ' without archiving' : ''}. Accounts, leagues, clubs and players stay.`, { typeToConfirm: 'DELETE' }))) return;
     try { await api('/admin/season', { method: 'DELETE' }); toast('Season deleted.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
   };
+  const arch = document.getElementById('archSeason');
+  if (arch) arch.onclick = async () => {
+    if (!(await ask(`Archive ${c.name || 'this season'}?\n\nIts final table, awards and every manager's finish are saved to Past seasons, then the season is cleared so a new one can be added.`, { ok: 'Archive', danger: false }))) return;
+    try { const r = await api('/admin/season/archive', { method: 'POST' }); toast(`${r.name} archived.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
+  };
+  el.querySelectorAll('[data-delpast]').forEach((b) => b.onclick = async () => {
+    if (!(await ask(`Delete ${b.dataset.name}?\n\nIts archived table, awards and results are removed permanently.`, { typeToConfirm: 'DELETE' }))) return;
+    try { await api(`/admin/seasons/${b.dataset.delpast}`, { method: 'DELETE' }); toast('Past season deleted.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
+  });
+}
+
+/* ======================= Past seasons (public) ======================= */
+async function pageSeasons() {
+  const list = await api('/seasons');
+  const award = (icon, label, x, extra) => (x ? `<div class="wr-award ps-award"><span>${icon}</span><div><small>${label}</small><div><b>${esc(x.name)}</b> <span class="muted small">${esc(x.club || '')}${extra ? ` · ${extra}` : ''}</span></div></div></div>` : '');
+  $app.innerHTML = `${pageHead('Past seasons', '#/season')}
+    ${list.length ? list.map((s0) => { const a = s0.summary || {};
+      return `<div class="card"><div class="card-head"><h2>${esc(s0.name)}</h2><span class="muted small">${s0.started_at ? new Date(s0.started_at).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''} – ${new Date(s0.closed_at).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}</span></div>
+        ${s0.mine ? `<p class="pill green">You finished ${s0.mine.rank} of ${s0.managers} with ${s0.mine.points} pts (${esc(s0.mine.team_name)})</p>` : ''}
+        <div class="grid g2">
+          <div>${a.champions ? `<div class="wr-award ps-award gold"><span>🏆</span><div><small>Champions</small><div><b>${esc(a.champions.name)}</b> <span class="small">${a.champions.pts} pts · ${a.champions.w}W ${a.champions.d}D ${a.champions.l}L</span></div></div></div>` : ''}
+            ${award('👟', 'Golden Boot', a.goldenBoot && a.goldenBoot[0], a.goldenBoot && a.goldenBoot[0] ? `${a.goldenBoot[0].goals} goals` : '')}
+            ${award('🎯', 'Playmaker', a.playmaker && a.playmaker[0], a.playmaker && a.playmaker[0] ? `${a.playmaker[0].assists} assists` : '')}
+            ${award('🧤', 'Golden Glove', a.goldenGlove && a.goldenGlove[0], a.goldenGlove && a.goldenGlove[0] ? `${a.goldenGlove[0].cs} clean sheets` : '')}
+            ${award('⭐', 'Fantasy Player of the Season', a.playerOfSeason && a.playerOfSeason[0], a.playerOfSeason && a.playerOfSeason[0] ? `${a.playerOfSeason[0].pts} pts` : '')}</div>
+          <div><h3>Final fantasy standings</h3><div class="table-wrap"><table><tr><th class="num">#</th><th>Team</th><th class="num">Pts</th></tr>
+            ${s0.top.map((r) => `<tr class="${S.me && r.user_id === S.me.id ? 'me' : ''}"><td class="num">${r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : r.rank}</td><td><b>${esc(r.team_name)}</b><div class="tiny muted">${esc(r.manager)}</div></td><td class="num">${r.points}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No managers.</td></tr>'}</table></div>
+            ${a.table ? `<h3 style="margin-top:1rem">Final table (top 5)</h3>${a.table.slice(0, 5).map((t, i) => `<div class="small">${i + 1}. ${esc(t.name)} — ${t.pts} pts</div>`).join('')}` : ''}</div>
+        </div></div>`; }).join('') : '<div class="card empty-state">Past seasons appear here once a season has closed and a new one begins.</div>'}`;
 }
 
 async function admNews(el, editId) {

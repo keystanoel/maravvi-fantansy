@@ -603,3 +603,5 @@ main { padding-bottom: 1.5rem; }
 .wr-tos > div { flex-wrap: nowrap; }
 .wr-tos span { flex: 1 1 0; min-width: 0; max-width: 78px; padding: .4rem .25rem; }
 .wr-tos b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-award { background: var(--card2); margin-top: .5rem; }
+.ps-award.gold { background: linear-gradient(120deg, rgba(247,181,0,.25), rgba(255,122,24,.2)); }

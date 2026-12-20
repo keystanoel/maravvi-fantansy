@@ -5,6 +5,7 @@ const { RuleError, RULES } = require('../rules');
 const G = require('../game');
 const feed = require('../feed');
 const SCHED = require('../schedule');
+const SEASON = require('../season');
 
 const r = express.Router();
 r.use(requireAdmin);
@@ -115,7 +116,15 @@ r.post('/gameweeks/:id/finalize', wrap(async (req, res) => res.json(await G.comp
 /** Build a double round-robin season: 30 gameweeks, each Friday night to Sunday, kick-offs 13:00–21:00. */
 r.post('/generate-season', wrap(async (req, res) => {
   const { start_date, days_between = 7, deadline_minutes = 90 } = req.body;
-  if (!start_date) throw new RuleError('Choose the first matchweek.');
+  const name = String(req.body.name || '').trim();
+  if (!start_date) throw new RuleError('Choose the first match weekend.');
+  // One season at a time: a running (or scheduled) season blocks a new one; a closed one is archived first
+  const state = await SEASON.seasonState();
+  if (state.status === 'running' || state.status === 'upcoming') {
+    throw new RuleError(`${state.name || 'The current season'} is still ${state.status === 'running' ? `running (${state.finished} of ${RULES.seasonGameweeks} gameweeks finished)` : 'scheduled'}. Finish or delete it before adding a new season.`);
+  }
+  let archived = null;
+  if (state.status === 'closed') archived = await SEASON.archiveCurrent();
   const clubs = (await query('SELECT id FROM clubs ORDER BY id')).rows.map((c) => c.id);
   if (clubs.length < 2) throw new RuleError('Add clubs first.');
   const plan = SCHED.planSeason(clubs, start_date, { daysBetween: days_between, deadlineMinutes: Number(deadline_minutes) || 90 });
@@ -133,7 +142,33 @@ r.post('/generate-season', wrap(async (req, res) => {
       await db.query(`INSERT INTO fixtures (gameweek_id, home_club_id, away_club_id, kickoff) VALUES ${vals.join(',')}`, params);
     }
   });
-  res.json({ ok: true, gameweeks: plan.length, matchesPerGameweek: plan[0] ? plan[0].fixtures.length : 0, firstFriday: SCHED.fridayOf(start_date) });
+  const seasonName = name || `${new Date(`${SCHED.fridayOf(start_date)}T12:00:00Z`).getFullYear()} season`;
+  await query("INSERT INTO settings (key, value) VALUES ('season_name', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", [JSON.stringify(seasonName)]);
+  res.json({ ok: true, name: seasonName, archived, gameweeks: plan.length, matchesPerGameweek: plan[0] ? plan[0].fixtures.length : 0, firstFriday: SCHED.fridayOf(start_date) });
+}));
+
+/* ---------- Seasons ---------- */
+r.get('/seasons', wrap(async (req, res) => {
+  const current = await SEASON.seasonState();
+  const past = (await query(`SELECT s.id, s.name, s.started_at, s.closed_at, s.summary->'champions'->>'name' AS champions,
+      (SELECT team_name FROM season_results r WHERE r.season_id=s.id ORDER BY rank LIMIT 1) AS top_team,
+      (SELECT COUNT(*)::int FROM season_results r WHERE r.season_id=s.id) AS managers
+    FROM seasons s ORDER BY s.closed_at DESC`)).rows;
+  res.json({ current, past });
+}));
+/** Delete the current season (closed, scheduled or running — the admin must type DELETE in the app). */
+r.delete('/season', wrap(async (req, res) => {
+  const state = await SEASON.seasonState();
+  if (state.status === 'none') throw new RuleError('There is no season to delete.');
+  await tx((db) => SEASON.clearCurrent(db));
+  res.json({ ok: true, deleted: state.name || 'season' });
+}));
+/** Archive a closed season without starting a new one. */
+r.post('/season/archive', wrap(async (req, res) => res.json({ ok: true, ...(await SEASON.archiveCurrent()) })));
+r.delete('/seasons/:id', wrap(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM seasons WHERE id=$1', [req.params.id]);
+  if (!rowCount) throw new RuleError('Season not found.');
+  res.json({ ok: true });
 }));
 
 /** Keep a gameweek's deadline 90 minutes before its first kick-off (only while it hasn't started). */
