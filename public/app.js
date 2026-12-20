@@ -68,9 +68,11 @@ function shirt(club, gk = false) {
 function countdown(deadline) {
   const ms = new Date(deadline) - Date.now();
   if (ms <= 0) return '<span>Deadline passed</span>';
-  const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
-  return `<span>${d}d</span><span>${h}h</span><span>${m}m</span>`;
+  const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4), sec = Math.floor((ms % 6e4) / 1e3);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d ? `<span>${d}d</span>` : ''}<span>${pad(h)}h</span><span>${pad(m)}m</span><span>${pad(sec)}s</span>`;
 }
+const countdownEl = (deadline) => `<div class="countdown" data-deadline="${deadline}">${countdown(deadline)}</div>`;
 
 function nextFixtureFor(clubId, fromGw, count = 1) {
   const fx = (S.fixtures || []).filter((f) => f.gw >= fromGw && (f.home_club_id === clubId || f.away_club_id === clubId));
@@ -88,11 +90,12 @@ const ICONS = {
 };
 
 function renderChrome() {
-  const route = location.hash.split('/')[1] || '';
+  let route = location.hash.split('/')[1] || '';
+  if (route === 'results' || route === 'match') route = 'fixtures';
   const links = S.me
-    ? [['', 'Home'], ['team', 'Pick Team'], ['transfers', 'Transfers'], ['points', 'Points'], ['leagues', 'Leagues'], ['fixtures', 'Fixtures'], ['stats', 'Stats'], ['rules', 'Rules']]
+    ? [['', 'Home'], ['team', 'Pick Team'], ['transfers', 'Transfers'], ['points', 'Points'], ['leagues', 'Leagues'], ['fixtures', 'Fixtures'], ['table', 'Table'], ['stats', 'Stats'], ['rules', 'Rules']]
         .concat(S.me.is_admin ? [['admin', 'Admin']] : [])
-    : [['', 'Home'], ['fixtures', 'Fixtures'], ['stats', 'Stats'], ['rules', 'Rules'], ['login', 'Log in']];
+    : [['', 'Home'], ['fixtures', 'Fixtures'], ['results', 'Results'], ['table', 'Table'], ['stats', 'Stats'], ['rules', 'Rules'], ['login', 'Log in']];
   document.getElementById('topbar').innerHTML = `
     <a class="brand" href="#/"><span class="logo">M</span><span>Maravvi Fantasy<small>FDH Bank Premiership</small></span></a>
     <nav class="nav">${links.map(([r, l]) => `<a href="#/${r}" class="${route === r ? 'active' : ''}">${l}</a>`).join('')}</nav>
@@ -115,19 +118,33 @@ function renderChrome() {
 const routes = {
   '': pageHome, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
-  leagues: pageLeagues, league: pageLeague, fixtures: pageFixtures, stats: pageStats, rules: pageRules,
+  leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw), results: (gw) => pageMatches('results', gw),
+  table: () => pageMatches('table'), match: pageMatch, stats: pageStats, rules: pageRules,
   profile: pageProfile, admin: pageAdmin,
 };
+const LIVE_PAGES = new Set(['', 'fixtures', 'results', 'table', 'match', 'points', 'league']);
 const needsLogin = new Set(['create', 'team', 'transfers', 'points', 'history', 'leagues', 'league', 'profile', 'admin']);
 
-async function render() {
+async function render(keepScroll = false) {
   const [, name = '', ...args] = location.hash.replace(/^#/, '').split('/');
+  clearTimeout(S.liveTimer);
+  const y = window.scrollY;
   renderChrome();
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
   if (needsLogin.has(name) && !S.me) { location.hash = '#/login'; return; }
   const page = routes[name] || pageNotFound;
-  $app.innerHTML = '<div class="loader">Loading…</div>';
-  try { await page(...args.map(decodeURIComponent)); } catch (e) {
+  if (!keepScroll) $app.innerHTML = '<div class="loader">Loading…</div>';
+  try {
+    await page(...args.map(decodeURIComponent));
+    if (keepScroll) window.scrollTo(0, y);
+    // While matches are being played, refresh live pages every 30 seconds
+    if (LIVE_PAGES.has(name) && anyLive()) {
+      S.liveTimer = setTimeout(async () => {
+        if (document.querySelector('.modal-bg')) { render(true); return; }
+        S.fixtures = null; await refreshBoot(); render(true);
+      }, 30000);
+    }
+  } catch (e) {
     console.error(e);
     $app.innerHTML = `<div class="card empty-state"><h2>Something went wrong</h2><p>${esc(e.message)}</p><a class="btn" href="#/">Go home</a></div>`;
   }
@@ -214,7 +231,7 @@ function pageReset(token) {
 
 /* ======================= Home ======================= */
 async function pageHome() {
-  await ensureFixtures();
+  S.fixtures = await api('/fixtures');
   const b = S.boot;
   const next = b.next ? gwByNum(b.next) : null;
   const cur = b.current ? gwByNum(b.current) : null;
@@ -224,14 +241,14 @@ async function pageHome() {
     $app.innerHTML = `
       <div class="hero"><h1>Malawi's fantasy football game</h1>
         <p style="max-width:560px;opacity:.95">Pick 15 players from the FDH Bank Premiership, captain your stars every gameweek and beat your friends in private leagues.</p>
-        ${next ? `<div class="lbl" style="margin-top:1rem">${esc(next.name)} deadline</div><div class="countdown">${countdown(next.deadline)}</div>` : ''}
+        ${next ? `<div class="lbl" style="margin-top:1rem">${esc(next.name)} deadline</div>${countdownEl(next.deadline)}` : ''}
         <div class="inline" style="margin-top:1.2rem"><a class="btn green" href="#/register">Play now — it's free</a><a class="btn ghost" href="#/login">Log in</a></div></div>
       <div class="grid g3">
         <div class="card"><h3>1. Pick your squad</h3><p class="muted small">Choose 2 goalkeepers, 5 defenders, 5 midfielders and 3 forwards with a MK ${b.rules.budget}m budget — max 3 from one club.</p></div>
         <div class="card"><h3>2. Set your line-up</h3><p class="muted small">Start 11 players each gameweek and pick a captain who scores double points.</p></div>
         <div class="card"><h3>3. Compete</h3><p class="muted small">Score points from real match performances. Climb the overall table and create leagues with friends.</p></div>
       </div>
-      ${fixturesCard(next, upcoming)}`;
+      <div class="grid g2">${fixturesCard(next, upcoming)}${miniTable()}</div>`;
     return;
   }
 
@@ -239,7 +256,7 @@ async function pageHome() {
   const t = S.team;
   if (!t.entry) {
     $app.innerHTML = `<div class="hero"><h1>Welcome, ${esc(S.me.name.split(' ')[0])}!</h1><p>You haven't picked a squad yet. Choose 15 players to enter the game.</p>
-      ${next ? `<div class="lbl">${esc(next.name)} deadline · ${fmtDate(next.deadline)}</div><div class="countdown">${countdown(next.deadline)}</div>` : ''}
+      ${next ? `<div class="lbl">${esc(next.name)} deadline · ${fmtDate(next.deadline)}</div>${countdownEl(next.deadline)}` : ''}
       <div style="margin-top:1rem"><a class="btn green" href="#/create">Pick your squad</a></div></div>${fixturesCard(next, upcoming)}`;
     return;
   }
@@ -259,7 +276,7 @@ async function pageHome() {
         <div><div class="big">${e.overall_rank.toLocaleString()}</div><div class="lbl">Overall rank of ${b.totalTeams.toLocaleString()}</div></div>
         ${cur && cur.avg != null ? `<div><div class="big">${cur.avg}</div><div class="lbl">Average</div></div><div><div class="big">${cur.highest}</div><div class="lbl">Highest</div></div>` : ''}
       </div>
-      ${next ? `<div style="margin-top:1rem"><div class="lbl">${esc(next.name)} deadline · ${fmtDate(next.deadline)}</div><div class="countdown">${countdown(next.deadline)}</div></div>` : '<p>The season has finished.</p>'}
+      ${next ? `<div style="margin-top:1rem"><div class="lbl">${esc(next.name)} deadline · ${fmtDate(next.deadline)}</div>${countdownEl(next.deadline)}</div>` : '<p>The season has finished.</p>'}
       <div class="inline" style="margin-top:1rem">
         ${next ? '<a class="btn green" href="#/team">Pick team</a><a class="btn ghost" href="#/transfers">Transfers</a>' : ''}
         ${curPts ? '<a class="btn ghost" href="#/points">View points</a>' : ''}
@@ -278,6 +295,7 @@ async function pageHome() {
           <dt>Squad value</dt><dd>MK ${money(e.team_value)}m</dd><dt>In the bank</dt><dd>MK ${money(e.bank)}m</dd>
           <dt>Free transfers</dt><dd>${e.unlimited_transfers ? 'Unlimited' : e.free_transfers}</dd>
           <dt>Chips</dt><dd>${['wildcard', 'bench_boost', 'triple_captain'].filter((c) => !e[`${c}_used`]).map(chipName).join(', ') || 'All used'}</dd></dl></div>
+        ${miniTable()}
         ${topThisGw.length ? `<div class="card"><h2>Top players · ${esc(cur.name)}</h2>${topThisGw.map((p) => playerRow(p, `<b>${p.gw_points} pts</b>`)).join('')}</div>` : ''}
       </div>
     </div>`;
@@ -295,15 +313,32 @@ async function topPlayersOfGw(gwNum) {
   return Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, pts]) => ({ ...P(id), gw_points: pts })).filter((p) => p.id);
 }
 
+function miniTable() {
+  if (!S.fixtures || !S.fixtures.some((f) => f.finished || f.started)) return '';
+  return `<div class="card"><div class="card-head"><h2>Log table</h2><a class="small" href="#/table">Full table →</a></div>${tableHTML(computeTable(S.fixtures).slice(0, 8), { compact: true })}</div>`;
+}
+
 function fixturesCard(gw, fixtures) {
   if (!gw) return '';
   return `<div class="card"><div class="card-head"><h2>${esc(gw.name)} fixtures</h2><a class="small" href="#/fixtures">All fixtures →</a></div>
     ${fixtures.length ? fixtures.map(fixtureRow).join('') : '<p class="muted">No fixtures yet.</p>'}</div>`;
 }
+/** upcoming | live | awaiting (kicked off, no result yet) | ft */
+function matchState(f) {
+  if (f.finished) return 'ft';
+  if (f.started) return 'live';
+  if (new Date(f.kickoff) <= Date.now()) return 'awaiting';
+  return 'upcoming';
+}
+const anyLive = () => (S.fixtures || []).some((f) => ['live', 'awaiting'].includes(matchState(f)));
+
 function fixtureRow(f) {
   const h = C(f.home_club_id), a = C(f.away_club_id);
-  const sc = f.started && f.home_score != null ? `<span class="sc">${f.home_score} – ${f.away_score}</span>`
-    : `<span class="sc t">${new Date(f.kickoff).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}</span>`;
+  const st = matchState(f);
+  const sc = f.home_score != null && f.started
+    ? `<span class="sc ${st === 'live' ? 'live' : ''}">${f.home_score} – ${f.away_score}${st === 'live' ? '<small>LIVE</small>' : ''}</span>`
+    : st === 'awaiting' ? '<span class="sc t">Awaiting</span>'
+      : `<span class="sc t">${new Date(f.kickoff).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}</span>`;
   return `<div class="fx" data-fixture="${f.id}"><span class="h">${esc(h.name)} <span class="club-dot" style="background:${h.color}"></span></span>${sc}<span class="a"><span class="club-dot" style="background:${a.color}"></span> ${esc(a.name)}</span></div>`;
 }
 function bindRowLinks() { $app.querySelectorAll('[data-href]').forEach((r) => r.addEventListener('click', () => { location.hash = r.dataset.href; })); }
@@ -341,16 +376,9 @@ async function showPlayer(id) {
       : '<p class="muted small">No matches played yet.</p>'}`);
 }
 
-async function showFixture(id) {
-  const d = await api(`/fixtures/${id}`);
-  const f = d.fixture, h = C(f.home_club_id), a = C(f.away_club_id);
-  const side = (clubId) => d.stats.filter((s) => s.club_id === clubId);
-  const events = (list, key) => list.filter((s) => s[key] > 0).map((s) => `${esc(s.name)}${s[key] > 1 ? ` (${s[key]})` : ''}`).join(', ') || '–';
-  const statTable = (list) => `<table><tr><th>Player</th><th class="num">Min</th><th class="num">Pts</th></tr>${list.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${s.minutes}</td><td class="num"><b>${s.points}</b></td></tr>`).join('')}</table>`;
-  modal(`${modalHead(`${esc(h.name)} ${f.started && f.home_score != null ? `${f.home_score} – ${f.away_score}` : 'v'} ${esc(a.name)}`, `Gameweek ${f.gw} · ${fmtDate(f.kickoff)}${f.venue ? ` · ${esc(f.venue)}` : ''} ${f.finished ? '· <span class="pill green">Full time</span>' : f.started ? '· <span class="pill amber">Live</span>' : ''}`)}
-    ${d.stats.length ? `<dl class="kv"><dt>Goals</dt><dd>${events(d.stats, 'goals')}</dd><dt>Assists</dt><dd>${events(d.stats, 'assists')}</dd><dt>Yellow cards</dt><dd>${events(d.stats, 'yellow')}</dd><dt>Red cards</dt><dd>${events(d.stats, 'red')}</dd><dt>Bonus</dt><dd>${d.stats.filter((s) => s.bonus).map((s) => `${esc(s.name)} (${s.bonus})`).join(', ') || '–'}</dd></dl>
-      <div class="grid g2" style="margin-top:1rem"><div><h3>${esc(h.short_name)}</h3>${statTable(side(h.id))}</div><div><h3>${esc(a.short_name)}</h3>${statTable(side(a.id))}</div></div>`
-      : '<p class="muted">Match stats will appear here once the game is played.</p>'}`, { wide: true });
+function showFixture(id) {
+  document.querySelectorAll('.modal-bg').forEach((m) => m.remove());
+  location.hash = `#/match/${id}`;
 }
 
 /* ======================= Pitch ======================= */
@@ -564,7 +592,7 @@ async function pageTeam() {
     const chip = t.gw.chip;
     const e = t.entry;
     $app.innerHTML = `
-      <div class="card-head"><div><h1>Pick Team</h1><div class="muted small">${esc(e.team_name)} · ${esc(next.name)} deadline: <b>${fmtDate(next.deadline)}</b></div></div>
+      <div class="card-head"><div><h1>Pick Team</h1><div class="muted small">${esc(e.team_name)} · ${esc(next.name)} deadline: <b>${fmtDate(next.deadline)}</b></div>${countdownEl(next.deadline)}</div>
         <button class="btn green" id="save" ${dirty ? '' : 'disabled'}>Save your team</button></div>
       ${swapFrom ? `<p class="pill amber">Tap a highlighted player to swap with ${esc(P(swapFrom).name)} · <a href="#" id="cancelSwap">cancel</a></p>` : '<p class="muted small">Tap a player to set captain or make a substitution.</p>'}
       <div class="split">
@@ -654,7 +682,7 @@ async function pageTransfers() {
   const next = gwByNum(t.next.number);
   squadBuilder({
     initialIds: original, original, title: 'Transfers',
-    info: `<p class="muted small">${esc(next.name)} deadline: <b>${fmtDate(next.deadline)}</b> · Free transfers: <b>${free ? 'Unlimited' : e.free_transfers}</b>
+    info: `${countdownEl(next.deadline)}<p class="muted small">${esc(next.name)} deadline: <b>${fmtDate(next.deadline)}</b> · Free transfers: <b>${free ? 'Unlimited' : e.free_transfers}</b>
       ${t.gw.transfers_made ? ` · Made this week: ${t.gw.transfers_made}${t.gw.transfer_cost ? ` (−${t.gw.transfer_cost} pts)` : ''}` : ''}
       · Each extra transfer costs ${S.boot.rules.transferCost} points. Tap a shirt to sell, then add a replacement.</p>
       ${!e.unlimited_transfers ? `<div class="chips" style="margin-bottom:.8rem">${chipCard('wildcard', e, t.gw.chip)}</div>` : ''}`,
@@ -828,24 +856,146 @@ async function pageLeague(id, pageArg) {
   });
 }
 
-/* ======================= Fixtures ======================= */
-async function pageFixtures(gwArg) {
+/* ======================= Fixtures, results, table, match ======================= */
+function computeTable(fixtures, { includeLive = true } = {}) {
+  const rows = {};
+  S.boot.clubs.forEach((c) => { rows[c.id] = { club: c, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: [] }; });
+  const played = fixtures.filter((f) => f.home_score != null && (f.finished || (includeLive && f.started)))
+    .sort((a, b) => new Date(a.kickoff) - new Date(b.kickoff));
+  for (const f of played) {
+    const h = rows[f.home_club_id], a = rows[f.away_club_id];
+    if (!h || !a) continue;
+    h.p++; a.p++; h.gf += f.home_score; h.ga += f.away_score; a.gf += f.away_score; a.ga += f.home_score;
+    const res = f.home_score > f.away_score ? ['W', 'L'] : f.home_score < f.away_score ? ['L', 'W'] : ['D', 'D'];
+    [[h, res[0]], [a, res[1]]].forEach(([r, x]) => { r[x === 'W' ? 'w' : x === 'D' ? 'd' : 'l']++; r.pts += x === 'W' ? 3 : x === 'D' ? 1 : 0; r.form.push({ x, f }); });
+  }
+  const list = Object.values(rows).map((r) => ({ ...r, gd: r.gf - r.ga, form: r.form.slice(-5) }));
+  list.sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || a.club.name.localeCompare(b.club.name));
+  list.forEach((r, i) => { r.pos = i + 1; });
+  return list;
+}
+const formPill = ({ x, f }) => `<span class="form ${x}" title="${esc(C(f.home_club_id).short_name)} ${f.home_score}-${f.away_score} ${esc(C(f.away_club_id).short_name)}">${x}</span>`;
+
+function tableHTML(list, { compact = false, highlight = [] } = {}) {
+  const n = list.length;
+  return `<div class="table-wrap"><table class="logtable"><tr><th class="num">#</th><th>Club</th><th class="num">P</th>${compact ? '' : '<th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">GF</th><th class="num">GA</th>'}<th class="num">GD</th><th class="num">Pts</th>${compact ? '' : '<th>Form</th>'}</tr>
+    ${list.map((r) => `<tr class="click ${highlight.includes(r.club.id) ? 'me' : ''} ${r.pos === 1 ? 'zone-top' : r.pos > n - 3 ? 'zone-rel' : ''}" data-href="#/results/club-${r.club.id}">
+      <td class="num">${r.pos}</td><td><span class="club-dot" style="background:${r.club.color}"></span><b>${esc(compact ? r.club.short_name : r.club.name)}</b></td>
+      <td class="num">${r.p}</td>${compact ? '' : `<td class="num">${r.w}</td><td class="num">${r.d}</td><td class="num">${r.l}</td><td class="num">${r.gf}</td><td class="num">${r.ga}</td>`}
+      <td class="num">${r.gd > 0 ? '+' : ''}${r.gd}</td><td class="num"><b>${r.pts}</b></td>${compact ? '' : `<td>${r.form.map(formPill).join('')}</td>`}</tr>`).join('')}
+    </table></div>`;
+}
+
+async function pageMatches(tab, arg) {
   S.fixtures = await api('/fixtures');
   const gws = S.boot.gameweeks;
-  if (!gws.length) { $app.innerHTML = '<div class="card empty-state"><h2>No fixtures yet</h2></div>'; return; }
-  const gwNum = Number(gwArg) || S.boot.next || S.boot.current || 1;
-  const gw = gwByNum(gwNum) || gws[0];
-  const list = S.fixtures.filter((f) => f.gw === gw.number);
-  const days = {};
-  list.forEach((f) => { (days[fmtDay(f.kickoff)] ||= []).push(f); });
-  const i = gws.indexOf(gw);
-  $app.innerHTML = `<div class="card-head"><h1>Fixtures & results</h1>
-      <div class="inline">${i > 0 ? `<a class="btn ghost sm" href="#/fixtures/${gws[i - 1].number}">‹ Prev</a>` : ''}
-      <select id="gwSel" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g === gw ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
-      ${i < gws.length - 1 ? `<a class="btn ghost sm" href="#/fixtures/${gws[i + 1].number}">Next ›</a>` : ''}</div></div>
-    <div class="card"><p class="muted small">Deadline: ${fmtDate(gw.deadline)}</p>
+  const clubFilter = arg && arg.startsWith('club-') ? Number(arg.slice(5)) : null;
+  const tabs = `<div class="tabs">${[['fixtures', 'Fixtures'], ['results', 'Results'], ['table', 'Log table']].map(([k, l]) => `<button data-go="#/${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const clubSel = `<select id="clubSel" style="width:auto"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${c.id === clubFilter ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  const live = anyLive() ? '<span class="pill red">● Live — updates every 30 seconds</span>' : '';
+  let body = '';
+
+  if (tab === 'table') {
+    const list = computeTable(S.fixtures);
+    const played = S.fixtures.filter((f) => f.finished).length;
+    body = `<div class="card flush">${tableHTML(list)}</div>
+      <p class="tiny muted">${played} of ${S.fixtures.length} matches played. Win 3 pts, draw 1. Sorted by points, then goal difference, then goals scored.
+      <span class="legend top"></span> Champions (CAF Champions League) &nbsp; <span class="legend rel"></span> Relegation. Tap a club to see its results.</p>`;
+  } else if (tab === 'results' || clubFilter) {
+    const list = S.fixtures.filter((f) => (f.finished || f.started) && (!clubFilter || f.home_club_id === clubFilter || f.away_club_id === clubFilter))
+      .sort((a, b) => new Date(b.kickoff) - new Date(a.kickoff));
+    const upcoming = clubFilter ? S.fixtures.filter((f) => !f.finished && !f.started && (f.home_club_id === clubFilter || f.away_club_id === clubFilter)) : [];
+    const byGw = {};
+    list.forEach((f) => { (byGw[f.gw] ||= []).push(f); });
+    if (clubFilter) {
+      const row = computeTable(S.fixtures).find((r) => r.club.id === clubFilter);
+      body = `<div class="card"><div class="inline" style="justify-content:space-between"><h2 style="margin:0"><span class="club-dot" style="background:${C(clubFilter).color}"></span>${esc(C(clubFilter).name)}</h2>
+        <span>Position <b>${row.pos}</b> · ${row.p} played · <b>${row.pts} pts</b> · ${row.w}W ${row.d}D ${row.l}L · ${row.form.map(formPill).join('')}</span></div></div>`;
+      if (upcoming.length) body += `<div class="card"><h2>Upcoming</h2>${upcoming.slice(0, 5).map((f) => `<div class="tiny muted">GW${f.gw} · ${fmtDate(f.kickoff)}</div>${fixtureRow(f)}`).join('')}</div>`;
+    }
+    body += Object.keys(byGw).sort((a, b) => b - a).map((g) => `<div class="card"><h3>${esc(gwByNum(Number(g))?.name || `Gameweek ${g}`)}</h3>${byGw[g].map(fixtureRow).join('')}</div>`).join('')
+      || '<div class="card empty-state">No results yet.</div>';
+  } else {
+    if (!gws.length) { $app.innerHTML = `<h1>Fixtures</h1>${tabs}<div class="card empty-state"><h2>No fixtures yet</h2></div>`; bindGo(); return; }
+    const gwNum = Number(arg) || S.boot.next || S.boot.current || 1;
+    const gw = gwByNum(gwNum) || gws[0];
+    const list = S.fixtures.filter((f) => f.gw === gw.number);
+    const days = {};
+    list.forEach((f) => { (days[fmtDay(f.kickoff)] ||= []).push(f); });
+    const i = gws.indexOf(gw);
+    const open = new Date(gw.deadline) > Date.now();
+    body = `<div class="card"><div class="card-head"><div class="inline">${i > 0 ? `<a class="btn ghost sm" href="#/fixtures/${gws[i - 1].number}">‹</a>` : ''}
+        <select id="gwSel" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g === gw ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+        ${i < gws.length - 1 ? `<a class="btn ghost sm" href="#/fixtures/${gws[i + 1].number}">›</a>` : ''}</div>
+        <div class="small">${open ? `Deadline ${fmtDate(gw.deadline)} ${countdownEl(gw.deadline)}` : `<span class="muted">Deadline passed · ${fmtDate(gw.deadline)}</span>`}</div></div>
       ${Object.entries(days).map(([day, fx]) => `<h3 style="margin-top:.8rem">${day}</h3>${fx.map(fixtureRow).join('')}`).join('') || '<p class="muted">No fixtures in this gameweek.</p>'}</div>`;
-  document.getElementById('gwSel').onchange = (e) => { location.hash = `#/fixtures/${e.target.value}`; };
+  }
+  $app.innerHTML = `<div class="card-head"><h1>${tab === 'table' ? 'FDH Bank Premiership table' : tab === 'results' || clubFilter ? 'Results' : 'Fixtures'}</h1><div class="inline">${live}${tab !== 'table' ? clubSel : ''}</div></div>${tabs}${body}`;
+  bindGo();
+  bindRowLinks();
+  const gs = document.getElementById('gwSel'); if (gs) gs.onchange = (e) => { location.hash = `#/fixtures/${e.target.value}`; };
+  const cs = document.getElementById('clubSel'); if (cs) cs.onchange = (e) => { location.hash = e.target.value ? `#/results/club-${e.target.value}` : `#/${tab}`; };
+  $app.querySelectorAll('[data-fixture]').forEach((el) => el.onclick = () => showFixture(Number(el.dataset.fixture)));
+}
+function bindGo() { $app.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { location.hash = b.dataset.go; }); }
+
+async function pageMatch(id) {
+  if (!S.fixtures) S.fixtures = await api('/fixtures');
+  const d = await api(`/fixtures/${id}`);
+  const f = d.fixture, h = C(f.home_club_id), a = C(f.away_club_id);
+  const st = matchState(f);
+  const side = (clubId) => d.stats.filter((s) => s.club_id === clubId);
+  const table = computeTable(S.fixtures);
+  const rowOf = (cid) => table.find((r) => r.club.id === cid);
+  const lineup = (clubId) => {
+    const list = side(clubId).filter((s) => s.minutes > 0).sort((x, y) => y.minutes - x.minutes);
+    const xi = list.slice(0, 11).sort((x, y) => POS_ORDER[x.position] - POS_ORDER[y.position]);
+    const subs = list.slice(11);
+    const line = (s) => `<div class="lu" data-info="${s.player_id}"><span class="pos ${s.position}">${s.position}</span> <span class="nm">${esc(s.name)}</span>
+      <span class="ev">${'⚽'.repeat(s.goals)}${s.own_goals ? '<span title="Own goal">⚽OG</span>' : ''}${s.assists ? `<span title="Assists">🅰${s.assists > 1 ? s.assists : ''}</span>` : ''}${s.yellow ? '<span class="card-y"></span>' : ''}${s.red ? '<span class="card-r"></span>' : ''}</span>
+      <span class="tiny muted">${s.minutes}'</span><b class="pts">${s.points}</b></div>`;
+    return `${xi.map(line).join('')}${subs.length ? `<div class="tiny muted" style="margin:.5rem 0 .2rem">Substitutes used</div>${subs.map(line).join('')}` : ''}` || '<p class="muted small">Line-up not available yet.</p>';
+  };
+  const events = (clubId) => {
+    const s = side(clubId);
+    const items = [];
+    s.filter((x) => x.goals).forEach((x) => items.push(`⚽ ${esc(x.name)}${x.goals > 1 ? ` ×${x.goals}` : ''}`));
+    // own goals by the other side count for this club
+    d.stats.filter((x) => x.club_id !== clubId && x.own_goals).forEach((x) => items.push(`⚽ ${esc(x.name)} (OG)`));
+    s.filter((x) => x.pens_missed).forEach((x) => items.push(`✖ ${esc(x.name)} (pen missed)`));
+    s.filter((x) => x.red).forEach((x) => items.push(`<span class="card-r"></span> ${esc(x.name)}`));
+    return items.join('<br>') || '';
+  };
+  const sum = (clubId, k) => side(clubId).reduce((t, x) => t + x[k], 0);
+  const statRow = (label, k) => { const x = sum(h.id, k), y = sum(a.id, k); return (x || y) ? `<tr><td class="num">${x}</td><td class="center muted">${label}</td><td>${y}</td></tr>` : ''; };
+  const prev = S.fixtures.filter((x) => x.id !== f.id && x.finished && ((x.home_club_id === h.id && x.away_club_id === a.id) || (x.home_club_id === a.id && x.away_club_id === h.id)));
+  const others = S.fixtures.filter((x) => x.gw === f.gw && x.id !== f.id);
+  const top = d.stats.slice(0, 5);
+  const status = st === 'ft' ? '<span class="pill green">Full time</span>' : st === 'live' ? '<span class="pill red">● Live</span>' : st === 'awaiting' ? '<span class="pill amber">Kicked off — awaiting result</span>' : '<span class="pill">Upcoming</span>';
+  const clubHead = (c) => { const r = rowOf(c.id); return `<div class="mt-club" data-go="#/results/club-${c.id}"><div class="shirt">${shirt(c)}</div><b>${esc(c.name)}</b><div class="tiny muted">${r.pos}${['th', 'st', 'nd', 'rd'][(r.pos % 100 > 10 && r.pos % 100 < 14) ? 0 : Math.min(r.pos % 10, 4) % 4] || 'th'} · ${r.pts} pts</div><div>${r.form.map(formPill).join('')}</div></div>`; };
+
+  $app.innerHTML = `<a href="#/fixtures/${f.gw}" class="small">‹ Gameweek ${f.gw} fixtures</a>
+    <div class="card match-head">
+      <div class="center small muted">FDH Bank Premiership · Gameweek ${f.gw} · ${fmtDate(f.kickoff)}${f.venue ? ` · ${esc(f.venue)}` : ''}</div>
+      <div class="mt-grid">${clubHead(h)}
+        <div class="mt-score">${f.home_score != null && f.started ? `${f.home_score}<span>–</span>${f.away_score}` : `<span class="kick">${new Date(f.kickoff).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}</span>`}<div>${status}</div></div>
+        ${clubHead(a)}</div>
+      <div class="mt-grid ev-row"><div class="right small">${events(h.id)}</div><div></div><div class="small">${events(a.id)}</div></div>
+      ${st === 'upcoming' ? `<div class="center small" style="margin-top:.6rem">Kick-off in ${countdownEl(f.kickoff)}</div>` : ''}
+    </div>
+    ${d.stats.length ? `<div class="split">
+      <div><div class="card"><h2>Line-ups & fantasy points</h2><div class="grid g2"><div><h3>${esc(h.short_name)}</h3>${lineup(h.id)}</div><div><h3>${esc(a.short_name)}</h3>${lineup(a.id)}</div></div>
+        <p class="tiny muted">Starting XI shown as the 11 players with most minutes. ⚽ goal · 🅰 assist · yellow/red cards · number = fantasy points.</p></div></div>
+      <div>
+        <div class="card"><h2>Match stats</h2><table class="mstats">${statRow('Goals', 'goals')}${statRow('Assists', 'assists')}${statRow('Saves', 'saves')}${statRow('Yellow cards', 'yellow')}${statRow('Red cards', 'red')}${statRow('Penalties saved', 'pens_saved')}${statRow('Penalties missed', 'pens_missed')}${statRow('Own goals', 'own_goals')}</table></div>
+        <div class="card"><h2>Top fantasy performers</h2>${top.map((s) => playerRow({ ...P(s.player_id), ...s, id: s.player_id }, `<b>${s.points} pts${s.bonus ? ` <span class="pill green">+${s.bonus} bonus</span>` : ''}</b>`)).join('')}</div>
+      </div></div>` : `<div class="card"><p class="muted">${st === 'upcoming' ? 'Line-ups, scorers and fantasy points appear here once the match is played.' : 'The result and player stats will appear here shortly.'}</p></div>`}
+    <div class="grid g2">
+      <div class="card"><h2>Table</h2>${tableHTML(table, { compact: true, highlight: [h.id, a.id] })}</div>
+      <div>${prev.length ? `<div class="card"><h2>Head to head this season</h2>${prev.map(fixtureRow).join('')}</div>` : ''}
+        <div class="card"><h2>Other Gameweek ${f.gw} matches</h2>${others.map(fixtureRow).join('')}</div></div>
+    </div>`;
+  bindGo(); bindRowLinks(); bindPlayerInfo($app);
   $app.querySelectorAll('[data-fixture]').forEach((el) => el.onclick = () => showFixture(Number(el.dataset.fixture)));
 }
 
@@ -1144,7 +1294,8 @@ async function admUsers(el) {
     if (S.me) await refreshTeam();
   } catch (e) { $app.innerHTML = `<div class="card empty-state"><h2>Can't reach the server</h2><p>${esc(e.message)}</p></div>`; return; }
   render();
-  setInterval(() => document.querySelectorAll('.countdown').forEach((c) => {
-    const gw = S.boot.next && gwByNum(S.boot.next); if (gw) c.innerHTML = countdown(gw.deadline);
-  }), 30000);
+  setInterval(() => document.querySelectorAll('.countdown[data-deadline]').forEach((c) => {
+    c.innerHTML = countdown(c.dataset.deadline);
+    if (new Date(c.dataset.deadline) <= Date.now() && !c.dataset.done) { c.dataset.done = '1'; refreshBoot().then(() => render(true)); }
+  }), 1000);
 }());
