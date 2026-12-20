@@ -549,3 +549,9 @@ main { padding-bottom: 1.5rem; }
 .creator { display: flex; align-items: center; gap: .9rem; text-decoration: none !important; color: var(--ink); padding: .4rem 0; }
 .creator .fh-crest { background: var(--hero); color: #fff; }
 .creator b { display: block; color: #fff; font-size: 1.1rem; }
+
+/* ---------- Availability & prices ---------- */
+.pl.st-d .nm { background: #ffd34d; color: #3a2a00; }
+.pl.st-i .nm, .pl.st-s .nm, .pl.st-u .nm { background: #ff5a74; color: #fff; }
+.chg { display: inline-block; font-weight: 800; font-size: .8rem; padding: .1rem .45rem; border-radius: 6px; }
+.chg.up { background: rgba(25,195,125,.2); color: #6ee7b7; } .chg.down { background: rgba(214,41,62,.22); color: #ff9aa8; }

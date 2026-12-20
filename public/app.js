@@ -120,7 +120,7 @@ const ICONS = {
 const SECTION = {
   '': '', fantasy: 'fantasy', team: 'fantasy', transfers: 'fantasy', points: 'fantasy', leagues: 'fantasy', league: 'fantasy', history: 'fantasy', create: 'fantasy', fdr: 'fantasy',
   season: 'season', table: 'season', fixtures: 'season', results: 'season', match: 'season',
-  stats: 'season', explore: 'season', about: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
+  stats: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
 };
 
 function renderChrome() {
@@ -138,7 +138,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, news: pageNews, about: pageAbout, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, news: pageNews, about: pageAbout, prices: pagePrices, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -310,6 +310,15 @@ async function pageHome() {
     const cap = st.captains.filter((x) => x.gw === g).sort((x, y) => y.n - x.n)[0];
     if (cap && P(cap.id)) fantasyNews.push({ at, icon: '©️', href: `#/stats/fantasy`, title: `${P(cap.id).name} was the most captained player in Gameweek ${g}`, meta: 'Fantasy game stats' });
   }
+  const prices = await api('/prices').catch(() => []);
+  if (prices.length) {
+    const g = prices[0].gw; const pg = prices.filter((x) => x.gw === g);
+    const ups = pg.filter((x) => x.new_price > x.old_price).length, downs = pg.length - ups;
+    const top = pg.filter((x) => x.new_price > x.old_price && P(x.id))[0];
+    fantasyNews.push({ at: new Date(Math.max(...pg.map((x) => new Date(x.created_at)))), icon: '💹', href: '#/prices', title: `Price changes after Gameweek ${g}: ${ups} up, ${downs} down${top ? ` — ${P(top.id).name} now K${money(top.new_price)}m` : ''}`, meta: 'Price Changes' });
+  }
+  const knocks = S.boot.players.filter((p) => ['i', 'd', 's'].includes(p.status) && p.news && p.news !== 'Sample player');
+  if (knocks.length) fantasyNews.push({ at: new Date(Date.now() - 1000), icon: '🩹', href: '#/stats/players', title: `Team news: ${knocks.filter((p) => p.status === 'i').length} injured, ${knocks.filter((p) => p.status === 'd').length} doubtful, ${knocks.filter((p) => p.status === 's').length} suspended`, meta: knocks.slice(0, 3).map((p) => `${esc(p.name)} (${STATUS[p.status]})`).join(', ') });
   fantasyNews.sort((x, y) => y.at - x.at);
 
   // ---- Highlights (videos)
@@ -403,7 +412,7 @@ async function pageFantasy() {
 }
 function fantasyMenu() {
   return `<div class="menu-card">
-    <a href="#/fixtures">Fixtures</a><a href="#/fdr">Fixture Difficulty Rating</a><a href="#/stats/players">Player Statistics</a>
+    <a href="#/fixtures">Fixtures</a><a href="#/prices">Price Changes</a><a href="#/fdr">Fixture Difficulty Rating</a><a href="#/stats/players">Player Statistics</a>
     <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a><a href="#/about">About this app</a></div>
     <div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>${S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}<a href="#" data-logout>Log out</a></div>`;
 }
@@ -559,6 +568,7 @@ async function playerStats() {
 }
 
 async function showPlayer(id) {
+  if (!S.priceCache || Date.now() - (S.priceAt || 0) > 60000) { S.priceCache = await api('/prices').catch(() => []); S.priceAt = Date.now(); }
   const [d, st] = await Promise.all([api(`/players/${id}`), playerStats(), S.fixtures ? null : api('/fixtures').then((f) => { S.fixtures = f; })]);
   const p = { ...P(id), ...d.player };
   const c = C(p.club_id);
@@ -627,7 +637,7 @@ async function showPlayer(id) {
     </div>
     <div class="pp-actions"><button class="btn ghost" data-go-club="${c.id}">Club results ↗</button>
       ${S.me ? `<button class="btn ghost" data-go-transfers>${inSquad ? 'In your squad ✓' : 'Transfer in ↗'}</button>` : ''}</div>
-    <div class="pp-box pp-price"><span>Price: <b>K${money(p.price)}m</b></span><span class="muted small">${p.total_points} pts this season</span></div>
+    <div class="pp-box pp-price"><span>Price: <b>K${money(p.price)}m</b>${(() => { const ch = (S.priceCache || []).find((x) => x.id === id); if (!ch) return ''; const d = Math.round((ch.new_price - ch.old_price) * 10) / 10; return ` <span class="chg ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)} after GW${ch.gw}</span>`; })()}</span><span class="muted small">${p.total_points} pts this season</span></div>
     <div class="pp-box"><div class="pp-ranks">
       <div><div class="tiny muted">Pnts/Match</div><div class="pp-big">${ptsMatch}</div><div class="tiny">${rank('ppm')} of ${peers.length}</div></div>
       <div><div class="tiny muted">Form</div><div class="pp-big">${p.form || 0}</div><div class="tiny">${rank('form')} of ${peers.length}</div></div>
@@ -672,7 +682,7 @@ function pitchHTML(rows, bench = null, { benchLabels = false } = {}) {
   const cell = (c) => {
     if (!c.p) return `<div class="pl empty ${c.cls || ''}" data-key="${c.key ?? ''}"><div class="shirt"><span class="plus">+</span></div><div class="nm">${c.pos}</div><div class="sub">Add</div></div>`;
     const club = C(c.p.club_id);
-    return `<div class="pl ${c.cls || ''}" data-key="${c.key ?? c.p.id}">
+    return `<div class="pl ${c.cls || ''} st-${c.p.status}" data-key="${c.key ?? c.p.id}" title="${c.p.status !== 'a' && c.p.news ? esc(c.p.news) : ''}">
       ${c.badge ? `<span class="badge ${c.badge === 'V' ? 'v' : ''}">${c.badge}</span>` : ''}
       ${c.remove ? '<span class="x">×</span>' : c.p.status !== 'a' ? `<span class="flag ${c.p.status}">!</span>` : ''}
       <div class="shirt">${c.top ? `<span class="top">${c.top}</span>` : ''}${shirt(club, c.p.position === 'GK')}</div>
@@ -1636,6 +1646,28 @@ async function pageStats(tab = 'leaders', arg) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'maravvi-fantasy-player-stats.csv'; a.click();
     };
   }
+}
+
+/* ======================= Price changes ======================= */
+async function pagePrices(gwArg) {
+  const all = await api('/prices');
+  const gws = [...new Set(all.map((x) => x.gw))].sort((a, b) => b - a);
+  const gw = Number(gwArg) || gws[0];
+  const list = all.filter((x) => x.gw === gw && P(x.id));
+  const row = (x) => { const p = P(x.id); const d = Math.round((x.new_price - x.old_price) * 10) / 10;
+    return `<tr class="click" data-info="${x.id}"><td><span class="pos ${p.position}">${p.position}</span> <b>${esc(p.name)}</b> <span class="tiny muted">${esc(C(p.club_id).short_name)}</span></td>
+      <td class="num">K${money(x.old_price)}m</td><td class="num"><b>K${money(x.new_price)}m</b></td><td class="num"><span class="chg ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}</span></td><td class="num">${x.form}</td></tr>`; };
+  const up = list.filter((x) => x.new_price > x.old_price), down = list.filter((x) => x.new_price < x.old_price).reverse();
+  const tbl = (rows, empty) => `<div class="card flush"><div class="table-wrap"><table><tr><th>Player</th><th class="num">Was</th><th class="num">Now</th><th class="num">Change</th><th class="num">Form</th></tr>${rows.map(row).join('') || `<tr><td colspan="5" class="muted">${empty}</td></tr>`}</table></div></div>`;
+  $app.innerHTML = `${pageHead('Price Changes')}
+    <p class="muted small center">Prices move automatically when each gameweek ends, based on average points over the last 3 gameweeks:
+      8+ ▲0.3 · 6+ ▲0.2 · 4.5+ ▲0.1 · 1.5–4.4 no change · 0.5–1.4 ▼0.1 · under 0.5 ▼0.2 (falls for form apply to players who featured in 2+ of the 3) · no minutes in 3 gameweeks ▼0.1 (players above K4.5m only). Prices stay between K3.5m and K15.0m.
+      When you sell, you keep half of any rise since you bought.</p>
+    ${gws.length ? `<div class="inline" style="justify-content:center;margin:.6rem 0"><select id="pgw" style="width:auto">${gws.map((g) => `<option value="${g}" ${g === gw ? 'selected' : ''}>After Gameweek ${g}</option>`).join('')}</select></div>
+      <div class="grid g2"><div><h2>Risers <span class="chg up">${up.length}</span></h2>${tbl(up, 'No rises.')}</div><div><h2>Fallers <span class="chg down">${down.length}</span></h2>${tbl(down, 'No falls.')}</div></div>`
+      : '<div class="card empty-state">Price changes appear after the first gameweek is finalized.</div>'}`;
+  const sel = document.getElementById('pgw'); if (sel) sel.onchange = (e) => { location.hash = `#/prices/${e.target.value}`; };
+  bindPlayerInfo($app);
 }
 
 /* ======================= About ======================= */

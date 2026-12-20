@@ -236,9 +236,64 @@ async function computeGameweek(gwId, { finalize = false } = {}) {
       `UPDATE entries e SET total_points = COALESCE((
          SELECT SUM(ge.points) FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
           WHERE ge.user_id=e.user_id AND g.deadline <= NOW()), 0)`);
-    if (finalize) await db.query('UPDATE gameweeks SET is_finished=TRUE WHERE id=$1', [gw.id]);
+    if (finalize) {
+      await db.query('UPDATE gameweeks SET is_finished=TRUE WHERE id=$1', [gw.id]);
+      await endOfGameweek(db, gw);
+    }
     return { ok: true, teams: entries.length };
   });
+}
+
+/* ---------------- End of gameweek: prices & availability ---------------- */
+const PRICE_MIN = 3.5, PRICE_MAX = 15.0;
+/** Price move from average points over the last 3 gameweeks. */
+function priceStep(form, played, price, apps = 3) {
+  if (!played) return Number(price) > 4.5 ? -0.1 : 0; // not getting minutes: only pricier players drift down
+  if (form >= 8) return 0.3;
+  if (form >= 6) return 0.2;
+  if (form >= 4.5) return 0.1;
+  if (form >= 1.5 || apps < 2) return 0; // poor form only counts for regulars (2+ of the last 3 gameweeks)
+  if (form >= 0.5) return -0.1;
+  return -0.2;
+}
+
+/**
+ * Runs once when a gameweek is finalized:
+ *  1. prices move by each player's form over the last 3 gameweeks (once per gameweek)
+ *  2. red cards this gameweek suspend the player for the next gameweek
+ *  3. players whose expected return has come are available again
+ */
+async function endOfGameweek(db, gw) {
+  const done = await db.query('SELECT 1 FROM price_changes WHERE gameweek_id=$1 LIMIT 1', [gw.id]);
+  if (!done.rowCount) {
+    const last3 = (await db.query(`SELECT id FROM gameweeks WHERE number <= $1 AND EXISTS (SELECT 1 FROM fixtures f WHERE f.gameweek_id=gameweeks.id AND f.finished)
+      ORDER BY number DESC LIMIT 3`, [gw.number])).rows.map((r) => r.id);
+    if (last3.length) {
+      const perf = (await db.query(`SELECT p.id, p.price,
+          COALESCE(SUM(ps.points), 0)::int AS pts, COALESCE(SUM(ps.minutes), 0)::int AS mins,
+          COUNT(DISTINCT f.gameweek_id) FILTER (WHERE ps.minutes > 0)::int AS apps
+        FROM players p LEFT JOIN player_stats ps ON ps.player_id = p.id
+          AND ps.fixture_id IN (SELECT id FROM fixtures WHERE gameweek_id = ANY($1))
+          LEFT JOIN fixtures f ON f.id = ps.fixture_id
+        GROUP BY p.id`, [last3])).rows;
+      for (const r of perf) {
+        const form = r.pts / last3.length;
+        const step = priceStep(form, r.mins > 0, r.price, r.apps);
+        const next = Math.min(PRICE_MAX, Math.max(PRICE_MIN, Math.round((Number(r.price) + step) * 10) / 10));
+        if (next === Number(r.price)) continue;
+        await db.query('UPDATE players SET price=$1 WHERE id=$2', [next, r.id]);
+        await db.query(`INSERT INTO price_changes (player_id, gameweek_id, old_price, new_price, form) VALUES ($1,$2,$3,$4,$5)
+          ON CONFLICT DO NOTHING`, [r.id, gw.id, r.price, next, Math.round(form * 10) / 10]);
+      }
+    }
+  }
+  // Red cards: suspended for the next gameweek
+  await db.query(`UPDATE players p SET status='s', return_gw=$2, chance=0, news='Suspended (red card in Gameweek ' || $3 || ')'
+    WHERE p.id IN (SELECT ps.player_id FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id WHERE f.gameweek_id=$1 AND ps.red > 0)
+      AND p.status <> 'u'`, [gw.id, gw.number + 2, gw.number]);
+  // Back from injury / suspension
+  await db.query(`UPDATE players SET status='a', news=NULL, return_gw=NULL, chance=NULL
+    WHERE status IN ('i','d','s') AND return_gw IS NOT NULL AND return_gw <= $1`, [gw.number + 1]);
 }
 
 /** Save a fixture's score and per-player stats (replaces existing stats). Returns the gameweek id. */
@@ -247,7 +302,8 @@ async function saveResult(db, fixtureId, b) {
     if (!f) throw new RuleError('Fixture not found.');
     const hs = b.home_score === '' || b.home_score == null ? null : Number(b.home_score);
     const as = b.away_score === '' || b.away_score == null ? null : Number(b.away_score);
-    await db.query('UPDATE fixtures SET home_score=$1, away_score=$2, started=$3, finished=$4 WHERE id=$5',
+    await db.query(`UPDATE fixtures SET home_score=$1, away_score=$2, started=$3, finished=$4,
+        finished_at = CASE WHEN $4 THEN COALESCE(finished_at, NOW()) ELSE NULL END WHERE id=$5`,
       [hs, as, !!b.started || !!b.finished, !!b.finished, f.id]);
     const clubOf = Object.fromEntries((await db.query('SELECT id, club_id FROM players WHERE club_id IN ($1,$2)',
       [f.home_club_id, f.away_club_id])).rows.map((p) => [p.id, p.club_id]));
@@ -277,7 +333,7 @@ async function saveResult(db, fixtureId, b) {
 
 
 module.exports = {
-  saveResult,
+  saveResult, endOfGameweek, priceStep,
   gameweekState, requireNextGw, scoreStats, rescorePlayers, ensurePicks, defaultLineup, writeLineup,
   saveLineup, syncFreeTransfers, teamGameweek, computeGameweek,
 };

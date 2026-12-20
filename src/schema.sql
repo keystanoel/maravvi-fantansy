@@ -191,3 +191,17 @@ CREATE TABLE IF NOT EXISTS news (
 );
 ALTER TABLE news ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'league'; -- league | fantasy | highlight
 ALTER TABLE news ADD COLUMN IF NOT EXISTS video_url TEXT;
+
+-- ---------- Automatic prices & availability ----------
+ALTER TABLE players ADD COLUMN IF NOT EXISTS return_gw INT;      -- gameweek the player is expected back
+ALTER TABLE players ADD COLUMN IF NOT EXISTS chance INT;         -- chance of playing (%) when doubtful
+CREATE TABLE IF NOT EXISTS price_changes (
+  id          SERIAL PRIMARY KEY,
+  player_id   INT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  gameweek_id INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  old_price   NUMERIC(4,1) NOT NULL,
+  new_price   NUMERIC(4,1) NOT NULL,
+  form        NUMERIC(4,1) NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (player_id, gameweek_id)
+);

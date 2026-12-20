@@ -280,6 +280,13 @@ r.get('/players/:id', wrap(async (req, res) => {
   res.json({ player: p, history, upcoming });
 }));
 
+/* ---------- Price changes ---------- */
+r.get('/prices', wrap(async (req, res) => {
+  const { rows } = await query(`SELECT pc.player_id AS id, pc.old_price, pc.new_price, pc.form, g.number AS gw, pc.created_at
+    FROM price_changes pc JOIN gameweeks g ON g.id=pc.gameweek_id ORDER BY g.number DESC, pc.new_price - pc.old_price DESC`);
+  res.json(rows);
+}));
+
 /* ---------- News ---------- */
 r.get('/news', wrap(async (req, res) => {
   const { rows } = await query(`SELECT n.id, n.title, n.body, n.image_url, n.video_url, n.category, n.created_at, u.name AS author

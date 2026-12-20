@@ -211,7 +211,7 @@ function weighted(list, w) {
 }
 /** Pick a plausible XI + subs for a club and play a match for it. */
 function simulateSide(players, goalsFor, goalsAgainst) {
-  const avail = players.filter((p) => p.status === 'a' || p.status === 'd');
+  const avail = players.filter((p) => p.status === 'a' || (p.status === 'd' && Math.random() * 100 < (p.chance ?? 50)));
   const pick = (pos, n) => avail.filter((p) => p.position === pos)
     .map((p) => ({ p, k: Number(p.price) + Math.random() * 3 })).sort((a, b) => b.k - a.k).slice(0, n).map((x) => x.p);
   const xi = [...pick('GK', 1), ...pick('DEF', 4), ...pick('MID', 4), ...pick('FWD', 2)];
@@ -244,6 +244,30 @@ function simulateSide(players, goalsFor, goalsAgainst) {
   return played;
 }
 
+const INJURIES = ['Hamstring injury', 'Ankle injury', 'Knee injury', 'Groin strain', 'Calf strain', 'Thigh injury', 'Back problem', 'Illness', 'Concussion', 'Shoulder injury'];
+/** After simulated matches: a few players pick up knocks (injured or doubtful). */
+async function simulateKnocks(gw) {
+  const played = (await query(`SELECT DISTINCT ps.player_id FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id
+    JOIN players p ON p.id=ps.player_id WHERE f.gameweek_id=$1 AND ps.minutes > 0 AND p.status='a'`, [gw.id])).rows.map((r) => r.player_id);
+  let injured = 0, doubtful = 0;
+  for (const id of played) {
+    const r = Math.random();
+    const what = INJURIES[rnd(INJURIES.length)];
+    if (r < 0.025) {
+      const weeks = 1 + rnd(4); // out for 1-4 gameweeks
+      await query(`UPDATE players SET status='i', chance=0, return_gw=$1, news=$2 WHERE id=$3`,
+        [gw.number + 1 + weeks, `${what} — expected back Gameweek ${gw.number + 1 + weeks}`, id]);
+      injured++;
+    } else if (r < 0.06) {
+      const chance = [25, 50, 75][rnd(3)];
+      await query(`UPDATE players SET status='d', chance=$1, return_gw=$2, news=$3 WHERE id=$4`,
+        [chance, gw.number + 2, `${what} — ${chance}% chance of playing`, id]);
+      doubtful++;
+    }
+  }
+  return { injured, doubtful };
+}
+
 r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
   const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [req.params.id])).rows[0];
   if (!gw) throw new RuleError('Gameweek not found.');
@@ -267,8 +291,9 @@ r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
       done++;
     }
   });
+  const knocks = await simulateKnocks(gw);
   await G.computeGameweek(gw.id);
-  res.json({ ok: true, simulated: done });
+  res.json({ ok: true, simulated: done, ...knocks });
 }));
 
 /* ---------- Automatic data feed ---------- */
