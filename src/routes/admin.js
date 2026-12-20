@@ -293,6 +293,25 @@ r.post('/fixtures/:id/unlock', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ---------- News ---------- */
+function checkNews(b) {
+  if (!b.title || !b.title.trim()) throw new RuleError('Give the article a title.');
+  if (!b.body || !b.body.trim()) throw new RuleError('Write the article text.');
+  if (b.image_url && !/^https:\/\//i.test(b.image_url)) throw new RuleError('Image link must start with https://');
+}
+r.post('/news', wrap(async (req, res) => {
+  checkNews(req.body);
+  const { rows } = await query('INSERT INTO news (title, body, image_url, author_id) VALUES ($1,$2,$3,$4) RETURNING *',
+    [req.body.title.trim(), req.body.body.trim(), req.body.image_url || null, req.user.id]);
+  res.json(rows[0]);
+}));
+r.put('/news/:id', wrap(async (req, res) => {
+  checkNews(req.body);
+  await query('UPDATE news SET title=$1, body=$2, image_url=$3 WHERE id=$4', [req.body.title.trim(), req.body.body.trim(), req.body.image_url || null, req.params.id]);
+  res.json({ ok: true });
+}));
+r.delete('/news/:id', wrap(async (req, res) => { await query('DELETE FROM news WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
+
 /* ---------- Users ---------- */
 r.get('/users', wrap(async (req, res) => {
   const { rows } = await query(

@@ -179,3 +179,13 @@ CREATE TABLE IF NOT EXISTS feed_log (
   level   TEXT NOT NULL DEFAULT 'info',
   message TEXT NOT NULL
 );
+
+-- ---------- News ----------
+CREATE TABLE IF NOT EXISTS news (
+  id         SERIAL PRIMARY KEY,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  image_url  TEXT,
+  author_id  INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

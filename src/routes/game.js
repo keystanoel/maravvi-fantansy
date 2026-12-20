@@ -273,8 +273,15 @@ r.get('/players/:id', wrap(async (req, res) => {
       WHERE ps.player_id=$1 ORDER BY g.number`, [p.id])).rows;
   const upcoming = (await query(
     `SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id
-      WHERE (f.home_club_id=$1 OR f.away_club_id=$1) AND NOT f.finished ORDER BY f.kickoff LIMIT 5`, [p.club_id])).rows;
+      WHERE (f.home_club_id=$1 OR f.away_club_id=$1) AND NOT f.finished ORDER BY f.kickoff`, [p.club_id])).rows;
   res.json({ player: p, history, upcoming });
+}));
+
+/* ---------- News ---------- */
+r.get('/news', wrap(async (req, res) => {
+  const { rows } = await query(`SELECT n.id, n.title, n.body, n.image_url, n.created_at, u.name AS author
+    FROM news n LEFT JOIN users u ON u.id=n.author_id ORDER BY n.created_at DESC LIMIT 50`);
+  res.json(rows);
 }));
 
 /* ---------- Stats centre ---------- */
