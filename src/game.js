@@ -241,7 +241,43 @@ async function computeGameweek(gwId, { finalize = false } = {}) {
   });
 }
 
+/** Save a fixture's score and per-player stats (replaces existing stats). Returns the gameweek id. */
+async function saveResult(db, fixtureId, b) {
+    const f = (await db.query('SELECT * FROM fixtures WHERE id=$1 FOR UPDATE', [fixtureId])).rows[0];
+    if (!f) throw new RuleError('Fixture not found.');
+    const hs = b.home_score === '' || b.home_score == null ? null : Number(b.home_score);
+    const as = b.away_score === '' || b.away_score == null ? null : Number(b.away_score);
+    await db.query('UPDATE fixtures SET home_score=$1, away_score=$2, started=$3, finished=$4 WHERE id=$5',
+      [hs, as, !!b.started || !!b.finished, !!b.finished, f.id]);
+    const clubOf = Object.fromEntries((await db.query('SELECT id, club_id FROM players WHERE club_id IN ($1,$2)',
+      [f.home_club_id, f.away_club_id])).rows.map((p) => [p.id, p.club_id]));
+    await db.query('DELETE FROM player_stats WHERE fixture_id=$1', [f.id]);
+    const int = (v) => Math.max(0, parseInt(v, 10) || 0);
+    for (const s of b.stats || []) {
+      const club = clubOf[s.player_id];
+      if (!club) continue;
+      const minutes = Math.min(130, int(s.minutes));
+      const row = {
+        goals: int(s.goals), assists: int(s.assists), saves: int(s.saves), pens_saved: int(s.pens_saved),
+        pens_missed: int(s.pens_missed), yellow: Math.min(1, int(s.yellow)), red: Math.min(1, int(s.red)),
+        own_goals: int(s.own_goals), bonus: Math.min(3, int(s.bonus)),
+      };
+      const anything = minutes || Object.values(row).some(Boolean);
+      if (!anything) continue;
+      const conceded = s.goals_conceded !== undefined && s.goals_conceded !== ''
+        ? int(s.goals_conceded) : (minutes ? (club === f.home_club_id ? as : hs) || 0 : 0);
+      await db.query(
+        `INSERT INTO player_stats (player_id, fixture_id, minutes, goals, assists, goals_conceded, saves, pens_saved,
+           pens_missed, yellow, red, own_goals, bonus) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [s.player_id, f.id, minutes, row.goals, row.assists, conceded, row.saves, row.pens_saved, row.pens_missed,
+          row.yellow, row.red, row.own_goals, row.bonus]);
+    }
+    return f.gameweek_id;
+}
+
+
 module.exports = {
+  saveResult,
   gameweekState, requireNextGw, scoreStats, rescorePlayers, ensurePicks, defaultLineup, writeLineup,
   saveLineup, syncFreeTransfers, teamGameweek, computeGameweek,
 };

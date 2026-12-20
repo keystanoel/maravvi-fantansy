@@ -251,6 +251,7 @@ r.get('/points/:userId/:gw', requireUser, wrap(async (req, res) => {
 r.get('/fixtures', wrap(async (req, res) => {
   const { rows } = await query(
     `SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id ORDER BY f.kickoff, f.id`);
+  rows.forEach((r) => { delete r.events; });
   res.json(rows);
 }));
 

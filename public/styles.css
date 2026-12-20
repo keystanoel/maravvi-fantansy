@@ -241,3 +241,8 @@ main .countdown span { background: var(--brand-light); color: var(--brand-dark);
 .card-y { background: #f5c400; } .card-r { background: var(--danger); }
 .mstats { width: 100%; } .mstats td { border: 0; padding: .35rem .5rem; font-weight: 700; }
 .mstats td.center { font-weight: 500; font-size: .85rem; }
+
+/* ---------- Match timeline ---------- */
+.tl { display: flex; gap: .7rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); font-size: .88rem; }
+.tl .tl-min { min-width: 44px; font-weight: 800; color: var(--brand-dark); font-variant-numeric: tabular-nums; }
+.tl.away { flex-direction: row-reverse; text-align: right; }

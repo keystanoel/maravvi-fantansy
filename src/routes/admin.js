@@ -3,6 +3,7 @@ const { query, tx } = require('../db');
 const { requireAdmin } = require('../auth');
 const { RuleError } = require('../rules');
 const G = require('../game');
+const feed = require('../feed');
 
 const r = express.Router();
 r.use(requireAdmin);
@@ -191,41 +192,12 @@ r.delete('/fixtures/:id', wrap(async (req, res) => {
  *   pens_missed, yellow, red, own_goals, bonus, goals_conceded?}] }
  * goals_conceded defaults to the opponent's score for players who played.
  */
-async function saveResult(db, fixtureId, b) {
-    const f = (await db.query('SELECT * FROM fixtures WHERE id=$1 FOR UPDATE', [fixtureId])).rows[0];
-    if (!f) throw new RuleError('Fixture not found.');
-    const hs = b.home_score === '' || b.home_score == null ? null : Number(b.home_score);
-    const as = b.away_score === '' || b.away_score == null ? null : Number(b.away_score);
-    await db.query('UPDATE fixtures SET home_score=$1, away_score=$2, started=$3, finished=$4 WHERE id=$5',
-      [hs, as, !!b.started || !!b.finished, !!b.finished, f.id]);
-    const clubOf = Object.fromEntries((await db.query('SELECT id, club_id FROM players WHERE club_id IN ($1,$2)',
-      [f.home_club_id, f.away_club_id])).rows.map((p) => [p.id, p.club_id]));
-    await db.query('DELETE FROM player_stats WHERE fixture_id=$1', [f.id]);
-    const int = (v) => Math.max(0, parseInt(v, 10) || 0);
-    for (const s of b.stats || []) {
-      const club = clubOf[s.player_id];
-      if (!club) continue;
-      const minutes = Math.min(130, int(s.minutes));
-      const row = {
-        goals: int(s.goals), assists: int(s.assists), saves: int(s.saves), pens_saved: int(s.pens_saved),
-        pens_missed: int(s.pens_missed), yellow: Math.min(1, int(s.yellow)), red: Math.min(1, int(s.red)),
-        own_goals: int(s.own_goals), bonus: Math.min(3, int(s.bonus)),
-      };
-      const anything = minutes || Object.values(row).some(Boolean);
-      if (!anything) continue;
-      const conceded = s.goals_conceded !== undefined && s.goals_conceded !== ''
-        ? int(s.goals_conceded) : (minutes ? (club === f.home_club_id ? as : hs) || 0 : 0);
-      await db.query(
-        `INSERT INTO player_stats (player_id, fixture_id, minutes, goals, assists, goals_conceded, saves, pens_saved,
-           pens_missed, yellow, red, own_goals, bonus) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [s.player_id, f.id, minutes, row.goals, row.assists, conceded, row.saves, row.pens_saved, row.pens_missed,
-          row.yellow, row.red, row.own_goals, row.bonus]);
-    }
-    return f.gameweek_id;
-}
-
 r.put('/fixtures/:id/result', wrap(async (req, res) => {
-  const gwId = await tx((db) => saveResult(db, req.params.id, req.body));
+  const gwId = await tx(async (db) => {
+    const id = await G.saveResult(db, req.params.id, req.body);
+    await db.query('UPDATE fixtures SET manual = TRUE WHERE id=$1', [req.params.id]); // feed won't overwrite hand-entered results
+    return id;
+  });
   await G.computeGameweek(gwId); // live points update
   res.json({ ok: true });
 }));
@@ -291,12 +263,34 @@ r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
         return { s, pts: G.scoreStats({ ...s, goals_conceded: conceded }, s.position).total + s.goals + Math.random() };
       }).sort((a, b) => b.pts - a.pts);
       [3, 2, 1].forEach((b, i) => { if (all[i]) all[i].s.bonus = b; });
-      await saveResult(db, f.id, { home_score: hs, away_score: as, started: true, finished: true, stats: [...home, ...away] });
+      await G.saveResult(db, f.id, { home_score: hs, away_score: as, started: true, finished: true, stats: [...home, ...away] });
       done++;
     }
   });
   await G.computeGameweek(gw.id);
   res.json({ ok: true, simulated: done });
+}));
+
+/* ---------- Automatic data feed ---------- */
+r.get('/feed', wrap(async (req, res) => res.json(await feed.status())));
+r.post('/feed/import', wrap(async (req, res) => {
+  const out = await feed.importSeason({ replace: req.body.replace !== false });
+  res.json({ ok: true, ...out });
+}));
+r.post('/feed/sync', wrap(async (req, res) => {
+  const what = req.body.what || 'live';
+  const out = what === 'fixtures' ? await feed.syncFixtures() : what === 'squads' ? await feed.syncSquads() : await feed.syncLive();
+  res.json({ ok: true, ...out });
+}));
+r.put('/feed/auto', wrap(async (req, res) => { await feed.setSetting('auto', !!req.body.on); res.json({ ok: true }); }));
+r.put('/clubs/:id/ext', wrap(async (req, res) => {
+  const ext = req.body.ext_id === '' || req.body.ext_id == null ? null : Number(req.body.ext_id);
+  await query('UPDATE clubs SET ext_id=$1 WHERE id=$2', [ext, req.params.id]);
+  res.json({ ok: true });
+}));
+r.post('/fixtures/:id/unlock', wrap(async (req, res) => {
+  await query('UPDATE fixtures SET manual=FALSE, synced_at=NULL WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
 }));
 
 /* ---------- Users ---------- */

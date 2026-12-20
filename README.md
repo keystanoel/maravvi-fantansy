@@ -27,6 +27,26 @@ A complete fantasy football game for the Malawi top flight: pick a 15-player squ
 ### Scoring
 Minutes 1 (<60) / 2 (60+), goal GK 10 · DEF 6 · MID 5 · FWD 4, assist 3, clean sheet GK/DEF 4 · MID 1, every 3 saves 1, penalty save 5, penalty miss −2, every 2 conceded (GK/DEF) −1, yellow −1, red −3, own goal −2, bonus 1–3. Change values in `src/rules.js`.
 
+## Automatic results (data feed)
+Match data comes from **API-Football** (api-sports.io), which covers the Malawi Super League.
+1. Create an account at https://dashboard.api-football.com/register and copy the API key.
+2. In Railway → service → Variables add `API_FOOTBALL_KEY`.
+3. In the app: **Admin → Data feed → Import season from feed**. This brings in the real clubs, squads and schedule
+   (replacing the generated one), and the results already played.
+
+From then on it runs by itself:
+- **Live:** during matches the score, minute, goals, assists, cards and substitutions update every 5 minutes
+  (every minute on a paid plan); fantasy points, the log table and match pages follow.
+- **Full time:** minutes per player come from line-ups and substitutions; goals conceded are counted while each player
+  was on the pitch; detailed player statistics (saves etc.) are used if the feed has them for the league; 3-2-1 bonus is
+  awarded automatically.
+- **Gameweeks** take their deadline from the first kick-off (90 minutes before) and finalize 2 hours after the last match.
+- **Schedule** changes (postponements) are checked daily, **squads** weekly (new players are added at a default price).
+- A result entered by hand is marked *Manual* and the feed leaves it alone (*Use feed again* undoes that).
+
+Optional variables: `FEED_DAILY_LIMIT` (default 100 = free plan; set e.g. 7500 on Pro for faster live updates),
+`FEED_LIVE_SECONDS`, `API_FOOTBALL_LEAGUE`, `API_FOOTBALL_SEASON` (normally discovered automatically), `DEADLINE_MINUTES` (90).
+
 ## Run locally
 ```bash
 npm install

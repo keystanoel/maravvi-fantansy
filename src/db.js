@@ -14,6 +14,9 @@ const pool = new Pool({
   max: 10,
 });
 
+// A dropped database connection must not crash the app; the pool reconnects on the next query
+pool.on('error', (err) => console.error('Database connection error:', err.message));
+
 const query = (text, params) => pool.query(text, params);
 
 async function tx(fn) {

@@ -336,7 +336,7 @@ function fixtureRow(f) {
   const h = C(f.home_club_id), a = C(f.away_club_id);
   const st = matchState(f);
   const sc = f.home_score != null && f.started
-    ? `<span class="sc ${st === 'live' ? 'live' : ''}">${f.home_score} – ${f.away_score}${st === 'live' ? '<small>LIVE</small>' : ''}</span>`
+    ? `<span class="sc ${st === 'live' ? 'live' : ''}">${f.home_score} – ${f.away_score}${st === 'live' ? `<small>${f.status === 'HT' ? 'HT' : f.elapsed ? `${f.elapsed}'` : 'LIVE'}</small>` : ''}</span>`
     : st === 'awaiting' ? '<span class="sc t">Awaiting</span>'
       : `<span class="sc t">${new Date(f.kickoff).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}</span>`;
   return `<div class="fx" data-fixture="${f.id}"><span class="h">${esc(h.name)} <span class="club-dot" style="background:${h.color}"></span></span>${sc}<span class="a"><span class="club-dot" style="background:${a.color}"></span> ${esc(a.name)}</span></div>`;
@@ -971,7 +971,7 @@ async function pageMatch(id) {
   const prev = S.fixtures.filter((x) => x.id !== f.id && x.finished && ((x.home_club_id === h.id && x.away_club_id === a.id) || (x.home_club_id === a.id && x.away_club_id === h.id)));
   const others = S.fixtures.filter((x) => x.gw === f.gw && x.id !== f.id);
   const top = d.stats.slice(0, 5);
-  const status = st === 'ft' ? '<span class="pill green">Full time</span>' : st === 'live' ? '<span class="pill red">● Live</span>' : st === 'awaiting' ? '<span class="pill amber">Kicked off — awaiting result</span>' : '<span class="pill">Upcoming</span>';
+  const status = st === 'ft' ? '<span class="pill green">Full time</span>' : st === 'live' ? `<span class="pill red">● ${f.status === 'HT' ? 'Half time' : f.elapsed ? `Live ${f.elapsed}'` : 'Live'}</span>` : st === 'awaiting' ? '<span class="pill amber">Kicked off — awaiting result</span>' : '<span class="pill">Upcoming</span>';
   const clubHead = (c) => { const r = rowOf(c.id); return `<div class="mt-club" data-go="#/results/club-${c.id}"><div class="shirt">${shirt(c)}</div><b>${esc(c.name)}</b><div class="tiny muted">${r.pos}${['th', 'st', 'nd', 'rd'][(r.pos % 100 > 10 && r.pos % 100 < 14) ? 0 : Math.min(r.pos % 10, 4) % 4] || 'th'} · ${r.pts} pts</div><div>${r.form.map(formPill).join('')}</div></div>`; };
 
   $app.innerHTML = `<a href="#/fixtures/${f.gw}" class="small">‹ Gameweek ${f.gw} fixtures</a>
@@ -982,7 +982,13 @@ async function pageMatch(id) {
         ${clubHead(a)}</div>
       <div class="mt-grid ev-row"><div class="right small">${events(h.id)}</div><div></div><div class="small">${events(a.id)}</div></div>
       ${st === 'upcoming' ? `<div class="center small" style="margin-top:.6rem">Kick-off in ${countdownEl(f.kickoff)}</div>` : ''}
+      ${f.status === 'PST' ? '<div class="center"><span class="pill amber">Postponed</span></div>' : ''}
     </div>
+    ${Array.isArray(f.events) && f.events.length ? `<div class="card"><h2>Timeline</h2>${f.events.map((e) => {
+      const icon = /goal/i.test(e.type) ? (/missed/i.test(e.detail) ? '✖' : '⚽') : /card/i.test(e.type) ? (/red|second/i.test(e.detail) ? '<span class="card-r"></span>' : '<span class="card-y"></span>') : /subst/i.test(e.type) ? '⇄' : '•';
+      const text = `${icon} <b>${esc(e.player || '')}</b>${e.assist ? ` <span class="muted">(${/subst/i.test(e.type) ? '' : 'assist '}${esc(e.assist)})</span>` : ''} <span class="tiny muted">${esc(e.detail || '')}</span>`;
+      return `<div class="tl ${e.club}"><span class="tl-min">${e.min}${e.extra ? `+${e.extra}` : ''}'</span><div>${text}</div></div>`;
+    }).join('')}</div>` : ''}
     ${d.stats.length ? `<div class="split">
       <div><div class="card"><h2>Line-ups & fantasy points</h2><div class="grid g2"><div><h3>${esc(h.short_name)}</h3>${lineup(h.id)}</div><div><h3>${esc(a.short_name)}</h3>${lineup(a.id)}</div></div>
         <p class="tiny muted">Starting XI shown as the 11 players with most minutes. ⚽ goal · 🅰 assist · yellow/red cards · number = fantasy points.</p></div></div>
@@ -1077,11 +1083,11 @@ async function pageProfile() {
 /* ======================= Admin ======================= */
 async function pageAdmin(tab = 'overview') {
   if (!S.me.is_admin) { pageNotFound(); return; }
-  const tabs = [['overview', 'Overview'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs'], ['users', 'Users']];
+  const tabs = [['overview', 'Overview'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs'], ['users', 'Users']];
   $app.innerHTML = `<h1>Admin</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { location.hash = `#/admin/${b.dataset.tab}`; });
   const el = document.getElementById('adm');
-  await ({ overview: admOverview, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers }[tab] || admOverview)(el);
+  await ({ overview: admOverview, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers }[tab] || admOverview)(el);
 }
 const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render(); };
 
@@ -1111,6 +1117,59 @@ async function admOverview(el) {
   };
 }
 
+async function admFeed(el) {
+  const st = await api('/admin/feed');
+  const ago = (t) => (t ? `${fmtDate(t)}` : 'never');
+  const cov = st.coverage && st.coverage.fixtures ? st.coverage.fixtures : null;
+  const yes = (v) => (v ? '<span class="pill green">Yes</span>' : v === false ? '<span class="pill red">No</span>' : '<span class="pill">?</span>');
+  el.innerHTML = `
+    <div class="card"><h2>Automatic results</h2>
+      ${st.keySet ? '' : `<div class="pill red" style="margin-bottom:.6rem">Not connected</div>
+        <ol class="small"><li>Create a free account at <a href="https://dashboard.api-football.com/register" target="_blank" rel="noopener">api-football.com</a> and copy your API key.</li>
+        <li>In Railway → <b>maravvi-fantansy</b> service → <b>Variables</b>, add <code>API_FOOTBALL_KEY</code> with that key.</li>
+        <li>Come back here and click <b>Import season from feed</b>.</li></ol>`}
+      <dl class="kv">
+        <dt>Feed</dt><dd>API-Football ${st.keySet ? '<span class="pill green">Key set</span>' : ''}</dd>
+        <dt>League</dt><dd>${st.league.name ? `${esc(st.league.name)} · season ${st.league.season}` : '–'}</dd>
+        <dt>Auto updates</dt><dd>${st.auto ? '<span class="pill green">On</span>' : '<span class="pill">Off</span>'} <button class="btn sm ghost" id="autoT">${st.auto ? 'Turn off' : 'Turn on'}</button></dd>
+        <dt>Last live check</dt><dd>${ago(st.lastLive)}</dd>
+        <dt>Last full import</dt><dd>${ago(st.lastFull)}</dd>
+        <dt>Requests today</dt><dd>${st.requestsToday} of ${st.dailyLimit}${st.remaining != null ? ` · plan reports ${st.remaining} left` : ''}</dd>
+        <dt>Fixtures</dt><dd>${st.feed_fixtures} from feed · ${st.other_fixtures} not from feed · ${st.manual_fixtures} hand-entered</dd>
+        <dt>Players from feed</dt><dd>${st.feed_players}</dd>
+      </dl>
+      ${cov ? `<h3 style="margin-top:1rem">What the feed covers for this league</h3><dl class="kv"><dt>Goals & cards (events)</dt><dd>${yes(cov.events)}</dd><dt>Line-ups</dt><dd>${yes(cov.lineups)}</dd><dt>Player statistics</dt><dd>${yes(cov.statistics_players)}</dd></dl>
+        <p class="tiny muted">Without player statistics, minutes come from line-ups and substitutions, goals/assists/cards from match events; saves count as 0.</p>` : ''}
+      <div class="inline" style="margin-top:1rem">
+        <button class="btn" id="imp" ${st.keySet ? '' : 'disabled'}>Import season from feed</button>
+        <button class="btn ghost" data-sync="live" ${st.keySet && st.league.id ? '' : 'disabled'}>Check live scores now</button>
+        <button class="btn ghost" data-sync="fixtures" ${st.keySet && st.league.id ? '' : 'disabled'}>Update schedule</button>
+        <button class="btn ghost" data-sync="squads" ${st.keySet && st.league.id ? '' : 'disabled'}>Update squads</button>
+      </div>
+      <p class="tiny muted">Import replaces the generated schedule with the real one, adds the real clubs and squads (new players start at GK/DEF 4.5, MID 5.5, FWD 6.0 — adjust prices under Players), removes unused sample players, and loads results already played.</p>
+    </div>
+    ${st.unmappedClubs.length && st.league.id ? `<div class="card"><h2>Clubs not linked to the feed</h2><p class="small muted">Their matches can't update automatically. Enter the feed's team id, or delete the club if it isn't in the league.</p>
+      ${st.unmappedClubs.map((c) => `<div class="inline" style="margin:.3rem 0"><span style="min-width:200px">${esc(c.name)}</span><input data-ext="${c.id}" placeholder="Feed team id" style="width:140px"><button class="btn sm ghost" data-link="${c.id}">Link</button></div>`).join('')}</div>` : ''}
+    <div class="card"><h2>Activity</h2><div class="table-wrap"><table><tr><th>When</th><th>What</th></tr>
+      ${st.log.map((l) => `<tr><td class="small">${fmtDate(l.at)}</td><td class="small" style="white-space:normal">${l.level === 'error' ? '<span class="pill red">Error</span> ' : ''}${esc(l.message)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Nothing yet.</td></tr>'}</table></div></div>`;
+  const busy = (b, t) => { b.disabled = true; b.textContent = t; };
+  document.getElementById('autoT').onclick = async () => { await api('/admin/feed/auto', { method: 'PUT', body: { on: !st.auto } }); admFeed(el); };
+  document.getElementById('imp').onclick = async (e) => {
+    if (!confirm('Import the real season from the feed?\n\nThis replaces the generated schedule (and its test results) with the real fixtures, adds the real clubs and squads, and removes unused sample players. Managers keep their teams.')) return;
+    busy(e.target, 'Importing… this can take a few minutes');
+    try { const r = await api('/admin/feed/import', { method: 'POST', body: { replace: true } }); toast(`Imported ${r.fixtures.fixtures} fixtures, ${r.teams.teams} clubs, ${r.squads.total} players.`, 'ok'); await refreshBoot(); S.fixtures = null; admFeed(el); } catch (x) { toast(x.message, 'err'); admFeed(el); }
+  };
+  el.querySelectorAll('[data-sync]').forEach((b) => b.onclick = async () => {
+    busy(b, 'Working…');
+    try { await api('/admin/feed/sync', { method: 'POST', body: { what: b.dataset.sync } }); toast('Done.', 'ok'); await refreshBoot(); S.fixtures = null; } catch (x) { toast(x.message, 'err'); }
+    admFeed(el);
+  });
+  el.querySelectorAll('[data-link]').forEach((b) => b.onclick = async () => {
+    await api(`/admin/clubs/${b.dataset.link}/ext`, { method: 'PUT', body: { ext_id: el.querySelector(`[data-ext="${b.dataset.link}"]`).value } });
+    toast('Linked.', 'ok'); admFeed(el);
+  });
+}
+
 async function admResults(el) {
   await ensureFixtures();
   const gws = S.boot.gameweeks;
@@ -1118,11 +1177,14 @@ async function admResults(el) {
   el.innerHTML = `<div class="card"><div class="card-head"><h2>Enter results</h2><div class="inline"><button class="btn ghost sm" id="simGw">Simulate results</button><select id="g" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g.number === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div></div>
     ${S.fixtures.filter((f) => f.gw === sel).map((f) => `<div class="inline" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:.5rem 0">
       <span><b>${esc(C(f.home_club_id).name)}</b> ${f.home_score ?? ''} – ${f.away_score ?? ''} <b>${esc(C(f.away_club_id).name)}</b>
-      <span class="tiny muted">${fmtDate(f.kickoff)}</span> ${f.finished ? '<span class="pill green">FT</span>' : f.started ? '<span class="pill amber">Live</span>' : ''}</span>
-      <button class="btn sm" data-res="${f.id}">Enter result</button></div>`).join('') || '<p class="muted">No fixtures.</p>'}</div>`;
+      <span class="tiny muted">${fmtDate(f.kickoff)}</span> ${f.finished ? '<span class="pill green">FT</span>' : f.started ? '<span class="pill amber">Live</span>' : ''}
+      ${f.manual ? '<span class="pill amber" title="Entered by hand — the feed will not change it">Manual</span>' : f.ext_id ? '<span class="pill" title="Updated automatically">Auto</span>' : ''}</span>
+      <span class="inline">${f.manual && f.ext_id ? `<button class="btn sm ghost" data-unlock="${f.id}">Use feed again</button>` : ''}<button class="btn sm" data-res="${f.id}">Enter result</button></span></div>`).join('') || '<p class="muted">No fixtures.</p>'}
+    <p class="tiny muted">Matches marked <b>Auto</b> update by themselves from the data feed. Entering a result by hand marks it <b>Manual</b> so the feed leaves it alone.</p></div>`;
   document.getElementById('g').onchange = (e) => { S.admGw = Number(e.target.value); admResults(el); };
   document.getElementById('simGw').onclick = () => simulateGw(gwByNum(sel).id, async () => { await refreshBoot(); S.fixtures = null; admResults(el); });
   el.querySelectorAll('[data-res]').forEach((b) => b.onclick = () => resultForm(Number(b.dataset.res), () => admResults(el)));
+  el.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = async () => { await api(`/admin/fixtures/${b.dataset.unlock}/unlock`, { method: 'POST' }); toast('The feed will update this match again.', 'ok'); S.fixtures = null; admResults(el); });
 }
 
 async function simulateGw(gwId, done) {

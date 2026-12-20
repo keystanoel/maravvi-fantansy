@@ -39,5 +39,8 @@ migrate()
       console.log('Seeded clubs and sample players.');
     }
   })
-  .then(() => app.listen(PORT, () => console.log(`Maravvi Fantasy running on port ${PORT}`)))
+  .then(() => app.listen(PORT, () => {
+    console.log(`Maravvi Fantasy running on port ${PORT}`);
+    require('./feed').startScheduler();
+  }))
   .catch((err) => { console.error('Database setup failed:', err); process.exit(1); });

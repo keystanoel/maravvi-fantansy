@@ -155,3 +155,27 @@ DELETE FROM fixtures a USING fixtures b
  WHERE a.gameweek_id = b.gameweek_id AND a.home_club_id = b.home_club_id
    AND a.away_club_id = b.away_club_id AND a.id < b.id;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_fixture ON fixtures(gameweek_id, home_club_id, away_club_id);
+
+-- ---------- Automatic data feed ----------
+ALTER TABLE clubs    ADD COLUMN IF NOT EXISTS ext_id INT UNIQUE;
+ALTER TABLE clubs    ADD COLUMN IF NOT EXISTS logo TEXT;
+ALTER TABLE players  ADD COLUMN IF NOT EXISTS ext_id INT UNIQUE;
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS ext_id INT UNIQUE;
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS status TEXT;          -- feed status: NS, 1H, HT, 2H, FT, PST...
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS elapsed INT;          -- match minute while live
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS events JSONB;         -- goals, cards, subs timeline
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT FALSE; -- hand-entered: feed leaves it alone
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ;
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value JSONB
+);
+
+CREATE TABLE IF NOT EXISTS feed_log (
+  id      SERIAL PRIMARY KEY,
+  at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  level   TEXT NOT NULL DEFAULT 'info',
+  message TEXT NOT NULL
+);
