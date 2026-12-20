@@ -1904,18 +1904,19 @@ async function pageProfile() {
 /* ======================= Admin ======================= */
 async function pageAdmin(tab = 'overview') {
   if (!S.me.is_admin) { pageNotFound(); return; }
-  const tabs = [['overview', 'Overview'], ['seasons', 'Seasons'], ['news', 'News'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs'], ['users', 'Users']];
+  const tabs = [['overview', 'Overview'], ['seasons', 'Seasons'], ['users', 'Users'], ['teams', 'Teams'], ['leagues', 'Leagues'], ['news', 'News'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs']];
   $app.innerHTML = `<h1>Admin</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { location.hash = `#/admin/${b.dataset.tab}`; });
   const el = document.getElementById('adm');
-  await ({ overview: admOverview, seasons: admSeasons, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers }[tab] || admOverview)(el);
+  await ({ overview: admOverview, seasons: admSeasons, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers, teams: admTeams, leagues: admLeagues }[tab] || admOverview)(el);
 }
 const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render(); };
 
 async function admOverview(el) {
   const [o, se] = await Promise.all([api('/admin/overview'), api('/admin/seasons')]);
   const c = se.current;
-  el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
+  const goto = { users: 'users', teams: 'teams', leagues: 'leagues', clubs: 'clubs', players: 'players', fixtures: 'fixtures', results: 'results' };
+  el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<a class="stat stat-link" href="#/admin/${goto[k] || 'overview'}"><div class="v">${v}</div><div class="l">${k} <span class="chev">›</span></div></a>`).join('')}</div>
     <div class="card" style="margin-top:1rem"><div class="card-head"><h2>Season</h2><a class="btn ghost sm" href="#/admin/seasons">Manage seasons</a></div>
       <p>${c.status === 'none' ? 'No season yet.' : `<b>${esc(c.name || 'Current season')}</b> — ${{ upcoming: 'scheduled', running: `running, ${c.finished} of ${S.boot.seasonGameweeks} gameweeks finished`, closed: 'closed' }[c.status]}.`} ${se.past.length} past season${se.past.length === 1 ? '' : 's'} archived.</p></div>
     <div class="card"><h2>Weekly routine</h2><ol class="small">
@@ -2259,12 +2260,50 @@ async function admClubs(el) {
 
 async function admUsers(el) {
   const users = await api('/admin/users');
-  el.innerHTML = `<div class="card flush"><div class="table-wrap"><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Team</th><th class="num">Pts</th><th>Joined</th><th>Admin</th><th></th></tr>
-    ${users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.phone || '')}</td><td>${esc(u.team_name || '–')}</td><td class="num">${u.total_points ?? ''}</td><td>${new Date(u.created_at).toLocaleDateString('en-GB')}</td>
+  el.innerHTML = `<div class="adm-bar"><input id="uq" placeholder="Search name, email or team" style="max-width:320px"><span class="small muted">${users.length} users · ${users.filter((u) => u.team_name).length} with a team · ${users.filter((u) => u.google).length} Google</span></div>
+    <div class="card flush"><div class="table-wrap"><table id="ut"><tr><th>Name</th><th>Email</th><th>Team</th><th class="num">Pts</th><th class="num">Leagues</th><th>Joined</th><th>Admin</th><th></th></tr>
+    ${users.map((u) => `<tr class="click" data-u="${u.id}" data-s="${esc(`${u.name} ${u.email} ${u.team_name || ''}`.toLowerCase())}"><td><b>${esc(u.name)}</b>${u.google ? ' <span class="pill">Google</span>' : ''}</td><td class="small">${esc(u.email)}</td><td>${esc(u.team_name || '–')}</td><td class="num">${u.total_points ?? ''}</td><td class="num">${u.leagues}</td><td class="small">${new Date(u.created_at).toLocaleDateString('en-GB')}</td>
       <td><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? 'checked' : ''} ${u.id === S.me.id ? 'disabled' : ''} style="width:auto"></td>
       <td>${u.id !== S.me.id ? `<button class="btn sm red" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div></div>`;
-  el.querySelectorAll('[data-admin]').forEach((c) => c.onchange = async () => { await api(`/admin/users/${c.dataset.admin}/admin`, { method: 'PUT', body: { is_admin: c.checked } }); toast('Updated.', 'ok'); });
-  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (await ask('Delete this user?\n\nTheir fantasy team is removed too.')) { await api(`/admin/users/${b.dataset.del}`, { method: 'DELETE' }); admUsers(el); } });
+  el.querySelector('#uq').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('#ut tr[data-s]').forEach((r) => { r.style.display = r.dataset.s.includes(q) ? '' : 'none'; }); };
+  el.querySelectorAll('[data-admin]').forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = async () => { await api(`/admin/users/${c.dataset.admin}/admin`, { method: 'PUT', body: { is_admin: c.checked } }); toast('Updated.', 'ok'); }; });
+  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); if (await ask('Delete this user?\n\nTheir fantasy team is removed too, and this email can never be registered again.', { typeToConfirm: 'DELETE' })) { await api(`/admin/users/${b.dataset.del}`, { method: 'DELETE' }); admUsers(el); } });
+  el.querySelectorAll('tr[data-u]').forEach((r) => r.onclick = () => {
+    const u = users.find((x) => x.id === Number(r.dataset.u));
+    modal(`${modalHead(esc(u.name), esc(u.email))}<dl class="kv"><dt>Phone</dt><dd>${esc(u.phone || '–')}</dd><dt>Sign-in</dt><dd>${u.google ? 'Google (and password if set)' : 'Email and password'}</dd>
+      <dt>Role</dt><dd>${u.is_admin ? 'Admin' : 'Manager'}</dd><dt>Joined</dt><dd>${new Date(u.created_at).toLocaleString('en-GB')}</dd>
+      <dt>Team</dt><dd>${esc(u.team_name || 'No team this season')}</dd><dt>Points</dt><dd>${u.total_points ?? '–'}</dd><dt>Leagues</dt><dd>${u.leagues}</dd></dl>
+      ${u.team_name ? `<div class="inline" style="margin-top:1rem"><a class="btn" href="#/points/${u.id}" data-close>View points</a></div>` : ''}`);
+  });
+}
+
+async function admTeams(el) {
+  const teams = await api('/admin/teams');
+  const chips = (t) => [t.wildcard_used && 'WC', t.bench_boost_used && 'BB', t.triple_captain_used && 'TC'].filter(Boolean).join(' ') || '–';
+  el.innerHTML = `<div class="adm-bar"><input id="tq" placeholder="Search team or manager" style="max-width:320px"><span class="small muted">${teams.length} team${teams.length === 1 ? "" : "s"} this season</span></div>
+    <div class="card flush"><div class="table-wrap"><table id="tt"><tr><th class="num">#</th><th>Team</th><th class="num">Pts</th><th class="num">Value</th><th class="num">Bank</th><th class="num">FT</th><th class="num">Transfers</th><th>Chips used</th><th class="num">Leagues</th><th>From</th></tr>
+    ${teams.map((t) => `<tr class="click" data-href="#/points/${t.user_id}" data-s="${esc(`${t.team_name} ${t.manager} ${t.email}`.toLowerCase())}"><td class="num">${t.rank}</td><td><b>${esc(t.team_name)}</b><div class="tiny muted">${esc(t.manager)}</div></td><td class="num"><b>${t.total_points}</b></td>
+      <td class="num">K${Number(t.value).toFixed(1)}m</td><td class="num">K${Number(t.bank).toFixed(1)}m</td><td class="num">${t.free_transfers}</td><td class="num">${t.transfers}</td><td class="small">${chips(t)}</td><td class="num">${t.leagues}</td><td class="small">GW${t.first_gw}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No teams yet.</td></tr>'}</table></div></div>
+    <p class="tiny muted">Tap a team to see its points and line-up.</p>`;
+  el.querySelector('#tq').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('#tt tr[data-s]').forEach((r) => { r.style.display = r.dataset.s.includes(q) ? '' : 'none'; }); };
+  el.querySelectorAll('tr[data-href]').forEach((r) => r.onclick = () => { location.hash = r.dataset.href; });
+}
+
+async function admLeagues(el) {
+  const ls = await api('/admin/leagues');
+  el.innerHTML = `<div class="adm-bar"><span class="small muted">${ls.length} private league${ls.length === 1 ? '' : 's'}</span></div>
+    <div class="card flush"><div class="table-wrap"><table><tr><th>League</th><th>Code</th><th>Created by</th><th class="num">Managers</th><th>Leader</th><th>Starts</th><th>Created</th><th></th></tr>
+    ${ls.map((l) => `<tr class="click" data-href="#/league/${l.id}"><td><b>${esc(l.name)}</b></td><td><b style="letter-spacing:.1em">${esc(l.code)}</b></td><td>${esc(l.owner || '–')}<div class="tiny muted">${esc(l.owner_email || '')}</div></td>
+      <td class="num">${l.members}</td><td>${esc(l.leader || '–')}</td><td class="small">GW${l.start_gw}</td><td class="small">${new Date(l.created_at).toLocaleDateString('en-GB')}</td>
+      <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-copy="${esc(l.code)}" data-name="${esc(l.name)}">Copy invite</button><button class="btn sm red" data-dell="${l.id}" data-name="${esc(l.name)}">Delete</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No leagues yet.</td></tr>'}</table></div></div>
+    <p class="tiny muted">Tap a league to open its table.</p>`;
+  el.querySelectorAll('tr[data-href]').forEach((r) => r.onclick = () => { location.hash = r.dataset.href; });
+  el.querySelectorAll('[data-copy]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); shareCode({ name: b.dataset.name, code: b.dataset.copy }); });
+  el.querySelectorAll('[data-dell]').forEach((b) => b.onclick = async (e) => {
+    e.stopPropagation();
+    if (!(await ask(`Delete ${b.dataset.name}?\n\nThe league and its table are removed for every member. Their teams and points stay.`, { typeToConfirm: 'DELETE' }))) return;
+    try { await api(`/admin/leagues/${b.dataset.dell}`, { method: 'DELETE' }); toast('League deleted.', 'ok'); admLeagues(el); } catch (x) { toast(x.message, 'err'); }
+  });
 }
 
 /* ======================= Start ======================= */

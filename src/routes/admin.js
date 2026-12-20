@@ -370,9 +370,34 @@ r.put('/news/:id', wrap(async (req, res) => {
 r.delete('/news/:id', wrap(async (req, res) => { await query('DELETE FROM news WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
 
 /* ---------- Users ---------- */
+r.get('/teams', wrap(async (req, res) => {
+  const { rows } = await query(`SELECT e.user_id, e.team_name, e.total_points, e.bank, e.free_transfers, e.first_gw, e.created_at,
+      e.wildcard_used, e.bench_boost_used, e.triple_captain_used, u.name AS manager, u.email,
+      (SELECT COALESCE(SUM(p.price),0) FROM squad_players sp JOIN players p ON p.id=sp.player_id WHERE sp.user_id=e.user_id) AS value,
+      (SELECT COUNT(*)::int FROM league_members m WHERE m.user_id=e.user_id) AS leagues,
+      (SELECT COUNT(*)::int FROM transfers t WHERE t.user_id=e.user_id) AS transfers,
+      RANK() OVER (ORDER BY e.total_points DESC)::int AS rank
+    FROM entries e JOIN users u ON u.id=e.user_id ORDER BY e.total_points DESC, e.created_at`);
+  res.json(rows);
+}));
+
+r.get('/leagues', wrap(async (req, res) => {
+  const { rows } = await query(`SELECT l.id, l.name, l.code, l.start_gw, l.created_at, u.name AS owner, u.email AS owner_email,
+      (SELECT COUNT(*)::int FROM league_members m WHERE m.league_id=l.id) AS members,
+      (SELECT e.team_name FROM league_members m JOIN entries e ON e.user_id=m.user_id WHERE m.league_id=l.id ORDER BY e.total_points DESC LIMIT 1) AS leader
+    FROM leagues l LEFT JOIN users u ON u.id=l.owner_id ORDER BY l.created_at DESC`);
+  res.json(rows);
+}));
+r.delete('/leagues/:id', wrap(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM leagues WHERE id=$1', [Number(req.params.id)]);
+  if (!rowCount) throw new RuleError('League not found.');
+  res.json({ ok: true });
+}));
+
 r.get('/users', wrap(async (req, res) => {
   const { rows } = await query(
-    `SELECT u.id, u.name, u.email, u.phone, u.is_admin, u.created_at, e.team_name, e.total_points
+    `SELECT u.id, u.name, u.email, u.phone, u.is_admin, u.created_at, e.team_name, e.total_points, (u.google_sub IS NOT NULL) AS google,
+       (SELECT COUNT(*)::int FROM league_members m WHERE m.user_id=u.id) AS leagues
        FROM users u LEFT JOIN entries e ON e.user_id=u.id ORDER BY u.created_at DESC`);
   res.json(rows);
 }));

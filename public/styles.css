@@ -619,3 +619,7 @@ main { padding-bottom: 1.5rem; }
 .inv-card { display: flex; gap: .8rem; align-items: center; background: linear-gradient(120deg, #00e08a33, #078a4a33); border: 1px solid var(--line); border-radius: 14px; padding: .9rem; margin-bottom: .8rem; }
 .inv-ic { font-size: 2rem; } .inv-name { font-size: 1.25rem; font-weight: 800; }
 .inv-row { display: flex; justify-content: space-between; padding: .35rem 0; border-bottom: 1px solid var(--line); }
+a.stat-link { display: block; color: inherit; text-decoration: none; transition: transform .1s, border-color .1s; border: 1px solid transparent; }
+a.stat-link:hover, a.stat-link:active { border-color: var(--accent, #2fd17a); transform: translateY(-1px); }
+.stat-link .chev { float: right; opacity: .6; }
+.adm-bar { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin-bottom: .8rem; }
