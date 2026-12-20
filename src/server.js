@@ -30,5 +30,14 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 migrate()
+  .then(async () => {
+    // First start on an empty database: load clubs (+ sample players unless SEED_SAMPLE=false)
+    const { query } = require('./db');
+    const n = (await query('SELECT COUNT(*)::int n FROM clubs')).rows[0].n;
+    if (!n && process.env.SEED_SAMPLE !== 'false') {
+      await require('../scripts/seed').seedBasics();
+      console.log('Seeded clubs and sample players.');
+    }
+  })
   .then(() => app.listen(PORT, () => console.log(`Maravvi Fantasy running on port ${PORT}`)))
   .catch((err) => { console.error('Database setup failed:', err); process.exit(1); });

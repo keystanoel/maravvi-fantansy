@@ -35,8 +35,7 @@ let seed = 7;
 const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 
-async function main() {
-  await migrate();
+async function seedBasics() {
   for (const [name, short, c1, c2] of CLUBS) {
     await query('INSERT INTO clubs (name, short_name, color, color2) VALUES ($1,$2,$3,$4) ON CONFLICT (name) DO NOTHING', [name, short, c1, c2]);
   }
@@ -59,6 +58,11 @@ async function main() {
     }
     console.log('Added sample players.');
   }
+}
+
+async function main() {
+  await migrate();
+  await seedBasics();
   const i = process.argv.indexOf('--season');
   if (i > -1) {
     const start = process.argv[i + 1];
@@ -91,4 +95,6 @@ async function main() {
   await pool.end();
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
+
+module.exports = { seedBasics };
