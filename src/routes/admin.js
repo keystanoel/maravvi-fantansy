@@ -383,7 +383,11 @@ r.put('/users/:id/admin', wrap(async (req, res) => {
 }));
 r.delete('/users/:id', wrap(async (req, res) => {
   if (Number(req.params.id) === req.user.id) throw new RuleError('You cannot delete your own account here.');
-  await query('DELETE FROM users WHERE id=$1', [req.params.id]);
+  await tx(async (db) => {
+    // The email can never be registered again
+    await db.query('INSERT INTO retired_emails (email) SELECT lower(email) FROM users WHERE id=$1 ON CONFLICT DO NOTHING', [req.params.id]);
+    await db.query('DELETE FROM users WHERE id=$1', [req.params.id]);
+  });
   res.json({ ok: true });
 }));
 

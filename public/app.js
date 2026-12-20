@@ -382,7 +382,7 @@ async function pageFantasy() {
   const next = b.next ? gwByNum(b.next) : null;
   if (!t.entry) {
     $app.innerHTML = `<div class="fh-card"><div class="fh-name">Welcome, ${esc(S.me.name.split(' ')[0])}!</div><p>Pick 15 players to enter the game.</p>
-      ${next ? `<div class="fh-deadline">${esc(next.name)} deadline: ${fmtDeadline(next.deadline)}</div>` : ''}<a class="fh-btn" href="#/create">${ICONS.fantasy} Pick your squad</a></div>${fantasyMenu()}`;
+      ${next ? `<div class="fh-deadline">${esc(next.name)} deadline: ${fmtDeadline(next.deadline)}</div>` : ''}<a class="fh-btn" href="#/create">${ICONS.fantasy} Pick your squad</a></div>${await lastSeasonCard()}${fantasyMenu()}`;
     bindLogout();
     return;
   }
@@ -1062,11 +1062,11 @@ async function pageTransfers() {
 async function pagePoints(uidArg, gwArg, viewArg) {
   const uid = Number(uidArg) || S.me.id;
   const hist = await api(`/entry/${uid}`).catch(() => null);
-  if (!hist) { $app.innerHTML = '<div class="card empty-state"><h2>No team yet</h2><a class="btn" href="#/create">Pick your squad</a></div>'; return; }
+  if (!hist) { $app.innerHTML = `<div class="card empty-state"><h2>No team yet this season</h2><a class="btn" href="#/create">Pick your squad</a></div>${uid === S.me.id ? await lastSeasonCard() : ''}`; return; }
   const played = hist.history.map((h) => h.number);
   const gwNum = Number(gwArg) || played[played.length - 1];
   if (!gwNum) {
-    $app.innerHTML = `<div class="card empty-state"><h2>${esc(hist.entry.team_name)}</h2><p>Points will show here after the first deadline.</p><a class="btn" href="#/team">Pick team</a></div>`;
+    $app.innerHTML = `<div class="card empty-state"><h2>${esc(hist.entry.team_name)}</h2><p>Points will show here after the first deadline.</p><a class="btn" href="#/team">Pick team</a></div>${uid === S.me.id ? await lastSeasonCard() : ''}`;
     return;
   }
   await ensureFixtures();
@@ -1844,22 +1844,37 @@ async function pageProfile() {
 /* ======================= Admin ======================= */
 async function pageAdmin(tab = 'overview') {
   if (!S.me.is_admin) { pageNotFound(); return; }
-  const tabs = [['overview', 'Overview'], ['news', 'News'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs'], ['users', 'Users']];
+  const tabs = [['overview', 'Overview'], ['seasons', 'Seasons'], ['news', 'News'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs'], ['users', 'Users']];
   $app.innerHTML = `<h1>Admin</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { location.hash = `#/admin/${b.dataset.tab}`; });
   const el = document.getElementById('adm');
-  await ({ overview: admOverview, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers }[tab] || admOverview)(el);
+  await ({ overview: admOverview, seasons: admSeasons, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers }[tab] || admOverview)(el);
 }
 const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render(); };
 
 async function admOverview(el) {
   const [o, se] = await Promise.all([api('/admin/overview'), api('/admin/seasons')]);
   const c = se.current;
+  el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
+    <div class="card" style="margin-top:1rem"><div class="card-head"><h2>Season</h2><a class="btn ghost sm" href="#/admin/seasons">Manage seasons</a></div>
+      <p>${c.status === 'none' ? 'No season yet.' : `<b>${esc(c.name || 'Current season')}</b> — ${{ upcoming: 'scheduled', running: `running, ${c.finished} of ${S.boot.seasonGameweeks} gameweeks finished`, closed: 'closed' }[c.status]}.`} ${se.past.length} past season${se.past.length === 1 ? '' : 's'} archived.</p></div>
+    <div class="card"><h2>Weekly routine</h2><ol class="small">
+      <li>Before the deadline: update player prices, injuries and news under <b>Players</b>.</li>
+      <li>After each match: open <b>Results & stats</b>, enter the score and player stats. Points update live for every team.</li>
+      <li>Gameweeks finalize automatically 2 hours after their last match (or use <b>Gameweeks → Finalize</b>).</li></ol></div>`;
+}
+
+async function admSeasons(el) {
+  const se = await api('/admin/seasons');
+  const c = se.current;
   const statusPill = { none: '<span class="pill">No season</span>', upcoming: '<span class="pill amber">Scheduled</span>', running: '<span class="pill green">Running</span>', closed: '<span class="pill">Closed</span>' }[c.status];
   const canAdd = c.status === 'none' || c.status === 'closed';
   const nGw = S.boot.seasonGameweeks;
-  el.innerHTML = `<div class="grid g4">${Object.entries(o).map(([k, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${k}</div></div>`).join('')}</div>
-    <div class="card" style="margin-top:1rem"><h2>Current season</h2>
+  const allRows = [...(c.status === 'none' ? [] : [`<tr class="me"><td><b>${esc(c.name || 'Current season')}</b></td><td>${statusPill}</td><td class="num">${c.finished}/${nGw}</td><td>–</td><td>–</td><td class="small">${fmtDate(c.startedAt)}</td><td>–</td><td class="tiny muted">current</td></tr>`]),
+    ...se.past.map((p) => `<tr><td><a href="#/seasons">${esc(p.name)}</a></td><td><span class="pill">Archived</span></td><td class="num">${nGw}/${nGw}</td><td>${esc(p.champions || '–')}</td><td>${esc(p.top_team || '–')}</td><td class="small">${p.started_at ? new Date(p.started_at).toLocaleDateString('en-GB') : '–'}</td><td class="small">${new Date(p.closed_at).toLocaleDateString('en-GB')}</td>
+        <td><button class="btn sm red" data-delpast="${p.id}" data-name="${esc(p.name)}">Delete</button></td></tr>`)];
+  el.innerHTML = `<div class="card"><h2>All seasons</h2>${allRows.length ? `<div class="table-wrap"><table><tr><th>Season</th><th>Status</th><th class="num">GWs</th><th>Champions</th><th>Top manager</th><th>Started</th><th>Closed</th><th></th></tr>${allRows.join('')}</table></div>` : '<p class="muted small">No seasons yet.</p>'}</div>
+    <div class="card"><h2>Current season</h2>
       ${c.status === 'none' ? '<p class="muted">There is no season yet. Add one below.</p>' : `<dl class="kv"><dt>Season</dt><dd>${esc(c.name || 'Current season')} ${statusPill}</dd>
         <dt>Gameweeks finished</dt><dd>${c.finished} of ${nGw}</dd><dt>Started</dt><dd>${fmtDate(c.startedAt)}</dd></dl>
         <div class="inline" style="margin-top:.8rem">${c.status === 'closed' ? '<button class="btn ghost sm" id="archSeason">Archive season</button>' : ''}<button class="btn sm red" id="delSeason">Delete season</button></div>
@@ -1874,14 +1889,7 @@ async function admOverview(el) {
       <div><label>Deadline (minutes before)</label><input type="number" name="deadline_minutes" value="90"></div>
       <div><button class="btn" type="submit">Add season</button></div></form>`
       : `<p class="muted"><span class="pill amber">Not available</span> ${esc(c.name || 'The current season')} is still ${c.status === 'running' ? `running — ${c.finished} of ${nGw} gameweeks finished` : 'scheduled'}. A new season can be added once it has closed (all ${nGw} gameweeks finished) or been deleted.</p>`}
-    </div>
-    <div class="card"><h2>Past seasons</h2>${se.past.length ? `<div class="table-wrap"><table><tr><th>Season</th><th>Champions</th><th>Top manager</th><th class="num">Managers</th><th>Closed</th><th></th></tr>
-      ${se.past.map((p) => `<tr><td><a href="#/seasons">${esc(p.name)}</a></td><td>${esc(p.champions || '–')}</td><td>${esc(p.top_team || '–')}</td><td class="num">${p.managers}</td><td class="small">${new Date(p.closed_at).toLocaleDateString('en-GB')}</td>
-        <td><button class="btn sm red" data-delpast="${p.id}" data-name="${esc(p.name)}">Delete</button></td></tr>`).join('')}</table></div>` : '<p class="muted small">Closed seasons appear here once archived.</p>'}</div>
-    <div class="card"><h2>Weekly routine</h2><ol class="small">
-      <li>Before the deadline: update player prices, injuries and news under <b>Players</b>.</li>
-      <li>After each match: open <b>Results & stats</b>, enter the score and player stats. Points update live for every team.</li>
-      <li>Gameweeks finalize automatically 2 hours after their last match (or use <b>Gameweeks → Finalize</b>).</li></ol></div>`;
+    </div>`;
   const gen = document.getElementById('gen');
   if (gen) gen.onsubmit = async (e) => {
     e.preventDefault();
@@ -1908,14 +1916,33 @@ async function admOverview(el) {
   });
 }
 
+
+/* Your finish in the most recent archived season (shown once a new season has started) */
+async function lastSeasonCard() {
+  if (!S.me) return '';
+  const list = await api('/seasons').catch(() => []);
+  const s0 = list.find((x) => x.mine);
+  if (!s0) return '';
+  const m = s0.mine;
+  return `<a class="card last-season" href="#/seasons/${s0.id}"><div class="tiny muted">LAST SEASON · ${esc(s0.name)}</div>
+    <div class="ls-row"><div><div class="ls-v">${m.points}</div><div class="tiny muted">Points</div></div>
+    <div><div class="ls-v">${m.rank}<small>/${s0.managers}</small></div><div class="tiny muted">Final rank</div></div>
+    ${m.best_points != null ? `<div><div class="ls-v">${m.best_points}</div><div class="tiny muted">Best GW${m.best_gw ? ` (GW${m.best_gw})` : ''}</div></div>` : ''}</div>
+    <div class="small">${esc(m.team_name)} · View your points by gameweek ›</div></a>`;
+}
+
 /* ======================= Past seasons (public) ======================= */
-async function pageSeasons() {
-  const list = await api('/seasons');
+async function pageSeasons(idArg) {
+  let list = await api('/seasons');
+  if (idArg) list = list.filter((x) => String(x.id) === String(idArg)).concat(list.filter((x) => String(x.id) !== String(idArg)));
   const award = (icon, label, x, extra) => (x ? `<div class="wr-award ps-award"><span>${icon}</span><div><small>${label}</small><div><b>${esc(x.name)}</b> <span class="muted small">${esc(x.club || '')}${extra ? ` · ${extra}` : ''}</span></div></div></div>` : '');
   $app.innerHTML = `${pageHead('Past seasons', '#/season')}
     ${list.length ? list.map((s0) => { const a = s0.summary || {};
       return `<div class="card"><div class="card-head"><h2>${esc(s0.name)}</h2><span class="muted small">${s0.started_at ? new Date(s0.started_at).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''} – ${new Date(s0.closed_at).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}</span></div>
-        ${s0.mine ? `<p class="pill green">You finished ${s0.mine.rank} of ${s0.managers} with ${s0.mine.points} pts (${esc(s0.mine.team_name)})</p>` : ''}
+        ${s0.mine ? `<p class="pill green">You finished ${s0.mine.rank} of ${s0.managers} with ${s0.mine.points} pts (${esc(s0.mine.team_name)})</p>
+          ${s0.mine.history && s0.mine.history.length ? (() => { const h = s0.mine.history; const mx = Math.max(...h.map((x) => x.points || 0), 1);
+            return `<h3>Your points by gameweek</h3><div class="ls-bars">${h.map((x) => `<div class="ls-bar" title="GW${x.gw}: ${x.points} pts${x.chip ? ' · ' + x.chip.replace('_', ' ') : ''}"><span style="height:${Math.round((x.points || 0) / mx * 100)}%" class="${x.gw === s0.mine.best_gw ? 'best' : ''}"></span><small>${x.gw}</small></div>`).join('')}</div>
+            <details style="margin-top:.6rem"><summary class="small">Gameweek by gameweek</summary><div class="table-wrap"><table><tr><th>GW</th><th class="num">Pts</th><th class="num">Rank</th><th>Chip</th></tr>${h.map((x) => `<tr class="${x.gw === s0.mine.best_gw ? 'me' : ''}"><td>${x.gw}</td><td class="num">${x.points}</td><td class="num">${x.rank ?? '–'}</td><td class="small">${x.chip ? esc(x.chip.replace('_', ' ')) : ''}</td></tr>`).join('')}</table></div></details>`; })() : ''}` : ''}
         <div class="grid g2">
           <div>${a.champions ? `<div class="wr-award ps-award gold"><span>🏆</span><div><small>Champions</small><div><b>${esc(a.champions.name)}</b> <span class="small">${a.champions.pts} pts · ${a.champions.w}W ${a.champions.d}D ${a.champions.l}L</span></div></div></div>` : ''}
             ${award('👟', 'Golden Boot', a.goldenBoot && a.goldenBoot[0], a.goldenBoot && a.goldenBoot[0] ? `${a.goldenBoot[0].goals} goals` : '')}

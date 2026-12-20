@@ -14,8 +14,10 @@ r.post('/register', wrap(async (req, res) => {
   if (!name || !name.trim()) return res.status(400).json({ error: 'Enter your name.' });
   if (!emailOk(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!password || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
-  const exists = await query('SELECT 1 FROM users WHERE lower(email)=lower($1)', [email]);
-  if (exists.rowCount) return res.status(409).json({ error: 'An account with this email already exists.' });
+  const exists = await query('SELECT 1 FROM users WHERE lower(email)=lower($1)', [email.trim()]);
+  if (exists.rowCount) return res.status(409).json({ error: 'An account with this email already exists. Log in instead, or use "Forgot password".' });
+  const retired = await query('SELECT 1 FROM retired_emails WHERE email=lower($1)', [email.trim()]);
+  if (retired.rowCount) return res.status(409).json({ error: 'This email has already been used for an account and cannot be registered again.' });
   const hash = await bcrypt.hash(password, 10);
   // The very first account becomes the admin
   const first = (await query('SELECT COUNT(*)::int n FROM users')).rows[0].n === 0;

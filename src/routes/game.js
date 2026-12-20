@@ -288,7 +288,7 @@ r.get('/seasons', wrap(async (req, res) => {
   const { rows } = await query('SELECT id, name, started_at, closed_at, summary FROM seasons ORDER BY closed_at DESC');
   for (const s0 of rows) {
     s0.top = (await query('SELECT team_name, manager, points, rank, user_id FROM season_results WHERE season_id=$1 ORDER BY rank LIMIT 10', [s0.id])).rows;
-    s0.mine = req.user ? (await query('SELECT team_name, points, rank FROM season_results WHERE season_id=$1 AND user_id=$2', [s0.id, req.user.id])).rows[0] || null : null;
+    s0.mine = req.user ? (await query('SELECT team_name, points, rank, history, best_gw, best_points FROM season_results WHERE season_id=$1 AND user_id=$2', [s0.id, req.user.id])).rows[0] || null : null;
     s0.managers = (await query('SELECT COUNT(*)::int n FROM season_results WHERE season_id=$1', [s0.id])).rows[0].n;
   }
   res.json(rows);

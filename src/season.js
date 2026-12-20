@@ -71,8 +71,12 @@ async function archiveCurrent() {
   return tx(async (db) => {
     const name = st.name || `Season ${new Date(st.startedAt).getFullYear()}`;
     const s0 = (await db.query('INSERT INTO seasons (name, started_at, summary) VALUES ($1,$2,$3) RETURNING id', [name, st.startedAt, JSON.stringify(awards)])).rows[0];
-    await db.query(`INSERT INTO season_results (season_id, user_id, team_name, manager, points, rank)
-      SELECT $1, e.user_id, e.team_name, u.name, e.total_points, RANK() OVER (ORDER BY e.total_points DESC)
+    await db.query(`INSERT INTO season_results (season_id, user_id, team_name, manager, points, rank, history, best_gw, best_points)
+      SELECT $1, e.user_id, e.team_name, u.name, e.total_points, RANK() OVER (ORDER BY e.total_points DESC),
+        (SELECT json_agg(json_build_object('gw', g.number, 'points', ge.points, 'rank', ge.rank, 'chip', ge.chip, 'bench', ge.bench_points) ORDER BY g.number)
+           FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id WHERE ge.user_id=e.user_id AND g.deadline <= NOW()),
+        (SELECT g.number FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id WHERE ge.user_id=e.user_id ORDER BY ge.points DESC LIMIT 1),
+        (SELECT MAX(ge.points) FROM gw_entries ge WHERE ge.user_id=e.user_id)
         FROM entries e JOIN users u ON u.id=e.user_id`, [s0.id]);
     await clearCurrent(db);
     return { id: s0.id, name };

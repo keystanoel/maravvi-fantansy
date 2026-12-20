@@ -223,3 +223,16 @@ CREATE TABLE IF NOT EXISTS season_results (
   rank      INT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_season_results ON season_results(season_id, rank);
+ALTER TABLE season_results ADD COLUMN IF NOT EXISTS history JSONB;      -- [{gw, points, rank, chip}]
+ALTER TABLE season_results ADD COLUMN IF NOT EXISTS best_gw INT;
+ALTER TABLE season_results ADD COLUMN IF NOT EXISTS best_points INT;
+-- One account per email, for good: case-insensitive, and never reusable after deletion
+DO $$ BEGIN
+  UPDATE users SET email = lower(trim(email)) WHERE email <> lower(trim(email))
+    AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.email = lower(trim(users.email)));
+  CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users (lower(email));
+EXCEPTION WHEN others THEN RAISE NOTICE 'email index skipped: %', SQLERRM; END $$;
+CREATE TABLE IF NOT EXISTS retired_emails (
+  email      TEXT PRIMARY KEY,
+  retired_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
