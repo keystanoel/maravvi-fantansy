@@ -965,13 +965,21 @@ async function admResults(el) {
   await ensureFixtures();
   const gws = S.boot.gameweeks;
   const sel = S.admGw || S.boot.current || S.boot.next || (gws[0] && gws[0].number);
-  el.innerHTML = `<div class="card"><div class="card-head"><h2>Enter results</h2><select id="g" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g.number === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>
+  el.innerHTML = `<div class="card"><div class="card-head"><h2>Enter results</h2><div class="inline"><button class="btn ghost sm" id="simGw">Simulate results</button><select id="g" style="width:auto">${gws.map((g) => `<option value="${g.number}" ${g.number === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div></div>
     ${S.fixtures.filter((f) => f.gw === sel).map((f) => `<div class="inline" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:.5rem 0">
       <span><b>${esc(C(f.home_club_id).name)}</b> ${f.home_score ?? ''} – ${f.away_score ?? ''} <b>${esc(C(f.away_club_id).name)}</b>
       <span class="tiny muted">${fmtDate(f.kickoff)}</span> ${f.finished ? '<span class="pill green">FT</span>' : f.started ? '<span class="pill amber">Live</span>' : ''}</span>
       <button class="btn sm" data-res="${f.id}">Enter result</button></div>`).join('') || '<p class="muted">No fixtures.</p>'}</div>`;
   document.getElementById('g').onchange = (e) => { S.admGw = Number(e.target.value); admResults(el); };
+  document.getElementById('simGw').onclick = () => simulateGw(gwByNum(sel).id, async () => { await refreshBoot(); S.fixtures = null; admResults(el); });
   el.querySelectorAll('[data-res]').forEach((b) => b.onclick = () => resultForm(Number(b.dataset.res), () => admResults(el)));
+}
+
+async function simulateGw(gwId, done) {
+  const gw = S.boot.gameweeks.find((g) => g.id === gwId);
+  if (!confirm(`Simulate random results for every unplayed match in ${gw.name}?\n\nThis is for testing: it fills in scores and player stats and updates everyone's points.${new Date(gw.deadline) > new Date() ? ' The gameweek deadline will be moved to now, so teams lock.' : ''} Matches already marked full time are left as they are.`)) return;
+  toast('Simulating…');
+  try { const r = await api(`/admin/gameweeks/${gwId}/simulate`, { method: 'POST' }); toast(`Simulated ${r.simulated} matches and updated points.`, 'ok'); await done(); } catch (x) { toast(x.message, 'err'); }
 }
 
 async function resultForm(fid, done) {
@@ -1009,7 +1017,7 @@ async function admGameweeks(el) {
   el.innerHTML = `<div class="card flush"><div class="table-wrap"><table><tr><th>#</th><th>Name</th><th>Deadline (Malawi time)</th><th>Status</th><th class="num">Avg</th><th></th></tr>
     ${gws.map((g) => `<tr><td>${g.number}</td><td><input data-name="${g.id}" value="${esc(g.name)}" style="min-width:140px"></td><td><input type="datetime-local" data-dl="${g.id}" value="${toLocalInput(g.deadline)}"></td>
       <td>${g.is_finished ? '<span class="pill green">Finished</span>' : new Date(g.deadline) < new Date() ? '<span class="pill amber">In play</span>' : '<span class="pill">Upcoming</span>'}</td><td class="num">${g.avg ?? '–'}</td>
-      <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save="${g.id}">Save</button><button class="btn sm ghost" data-recalc="${g.id}">Recalculate</button><button class="btn sm" data-final="${g.id}">Finalize</button><button class="btn sm red" data-del="${g.id}">×</button></td></tr>`).join('')}
+      <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save="${g.id}">Save</button><button class="btn sm ghost" data-sim="${g.id}">Simulate results</button><button class="btn sm ghost" data-recalc="${g.id}">Recalculate</button><button class="btn sm" data-final="${g.id}">Finalize</button><button class="btn sm red" data-del="${g.id}">×</button></td></tr>`).join('')}
     </table></div></div>
     <div class="card"><h2>Add gameweek</h2><form id="ag" class="grid g4"><div><label>Number</label><input name="number" type="number" value="${(gws.at(-1)?.number || 0) + 1}" required></div>
       <div><label>Name</label><input name="name" placeholder="Gameweek N"></div><div><label>Deadline</label><input name="deadline" type="datetime-local" required></div><div><label>&nbsp;</label><button class="btn" type="submit">Add</button></div></form></div>`;
@@ -1017,6 +1025,7 @@ async function admGameweeks(el) {
     const id = b.dataset.save;
     try { await api(`/admin/gameweeks/${id}`, { method: 'PUT', body: { name: el.querySelector(`[data-name="${id}"]`).value, deadline: fromLocalInput(el.querySelector(`[data-dl="${id}"]`).value) } }); toast('Saved.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
   });
+  el.querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => simulateGw(Number(b.dataset.sim), () => reloadAdmin()));
   el.querySelectorAll('[data-recalc]').forEach((b) => b.onclick = async () => { const r = await api(`/admin/gameweeks/${b.dataset.recalc}/recalculate`, { method: 'POST' }); toast(`Recalculated ${r.teams} teams.`, 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-final]').forEach((b) => b.onclick = async () => { if (!confirm('Finalize this gameweek? Make sure all results are in.')) return; await api(`/admin/gameweeks/${b.dataset.final}/finalize`, { method: 'POST' }); toast('Gameweek finalized.', 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('Delete this gameweek, its fixtures and all picks for it?')) return; await api(`/admin/gameweeks/${b.dataset.del}`, { method: 'DELETE' }); reloadAdmin(); });

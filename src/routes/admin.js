@@ -191,10 +191,8 @@ r.delete('/fixtures/:id', wrap(async (req, res) => {
  *   pens_missed, yellow, red, own_goals, bonus, goals_conceded?}] }
  * goals_conceded defaults to the opponent's score for players who played.
  */
-r.put('/fixtures/:id/result', wrap(async (req, res) => {
-  const b = req.body;
-  const out = await tx(async (db) => {
-    const f = (await db.query('SELECT * FROM fixtures WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+async function saveResult(db, fixtureId, b) {
+    const f = (await db.query('SELECT * FROM fixtures WHERE id=$1 FOR UPDATE', [fixtureId])).rows[0];
     if (!f) throw new RuleError('Fixture not found.');
     const hs = b.home_score === '' || b.home_score == null ? null : Number(b.home_score);
     const as = b.away_score === '' || b.away_score == null ? null : Number(b.away_score);
@@ -224,9 +222,81 @@ r.put('/fixtures/:id/result', wrap(async (req, res) => {
           row.yellow, row.red, row.own_goals, row.bonus]);
     }
     return f.gameweek_id;
-  });
-  await G.computeGameweek(out); // live points update
+}
+
+r.put('/fixtures/:id/result', wrap(async (req, res) => {
+  const gwId = await tx((db) => saveResult(db, req.params.id, req.body));
+  await G.computeGameweek(gwId); // live points update
   res.json({ ok: true });
+}));
+
+/* ---------- Simulated results (for testing) ---------- */
+const rnd = (n) => Math.floor(Math.random() * n);
+function poisson(mean) { let k = 0, p = 1; const L = Math.exp(-mean); do { k++; p *= Math.random(); } while (p > L); return k - 1; }
+function weighted(list, w) {
+  const total = list.reduce((t, x) => t + w(x), 0); let r = Math.random() * total;
+  for (const x of list) { r -= w(x); if (r <= 0) return x; } return list[list.length - 1];
+}
+/** Pick a plausible XI + subs for a club and play a match for it. */
+function simulateSide(players, goalsFor, goalsAgainst) {
+  const avail = players.filter((p) => p.status === 'a' || p.status === 'd');
+  const pick = (pos, n) => avail.filter((p) => p.position === pos)
+    .map((p) => ({ p, k: Number(p.price) + Math.random() * 3 })).sort((a, b) => b.k - a.k).slice(0, n).map((x) => x.p);
+  const xi = [...pick('GK', 1), ...pick('DEF', 4), ...pick('MID', 4), ...pick('FWD', 2)];
+  const bench = avail.filter((p) => !xi.includes(p) && p.position !== 'GK').sort(() => Math.random() - 0.5);
+  const stats = new Map();
+  const row = (p) => { if (!stats.has(p.id)) stats.set(p.id, { player_id: p.id, position: p.position, minutes: 0, goals: 0, assists: 0, saves: 0, pens_saved: 0, pens_missed: 0, yellow: 0, red: 0, own_goals: 0, bonus: 0 }); return stats.get(p.id); };
+  xi.forEach((p) => { row(p).minutes = 90; });
+  // up to 3 substitutions
+  const outfield = xi.filter((p) => p.position !== 'GK');
+  for (let i = 0; i < Math.min(3, bench.length); i++) {
+    const off = outfield.splice(rnd(outfield.length), 1)[0];
+    const minute = 55 + rnd(30);
+    row(off).minutes = minute; row(bench[i]).minutes = 90 - minute;
+  }
+  const played = [...stats.values()].filter((s) => s.minutes > 0);
+  const wGoal = (s) => ({ FWD: 6, MID: 3, DEF: 1, GK: 0 }[s.position] * (s.minutes / 90));
+  const wAssist = (s) => ({ FWD: 2, MID: 4, DEF: 1.5, GK: 0.1 }[s.position] * (s.minutes / 90));
+  for (let g = 0; g < goalsFor; g++) {
+    if (Math.random() < 0.04) continue; // left for an opponent own goal
+    const scorer = weighted(played, wGoal); scorer.goals++;
+    if (Math.random() < 0.7) { const a = weighted(played.filter((s) => s !== scorer), wAssist); if (a) a.assists++; }
+  }
+  played.forEach((s) => {
+    if (Math.random() < 0.12) s.yellow = 1;
+    if (Math.random() < 0.01) s.red = 1;
+  });
+  const gk = played.find((s) => s.position === 'GK');
+  if (gk) { gk.saves = rnd(4) + goalsAgainst + rnd(2); if (Math.random() < 0.05) gk.pens_saved = 1; }
+  if (Math.random() < 0.05) { const t = played.filter((s) => s.position !== 'GK'); if (t.length) t[rnd(t.length)].pens_missed = 1; }
+  return played;
+}
+
+r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
+  const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [req.params.id])).rows[0];
+  if (!gw) throw new RuleError('Gameweek not found.');
+  const players = (await query('SELECT * FROM players')).rows;
+  let done = 0;
+  await tx(async (db) => {
+    // Results mean the gameweek has started: lock it if its deadline is still in the future
+    if (new Date(gw.deadline) > new Date()) await db.query("UPDATE gameweeks SET deadline = NOW() - INTERVAL '1 minute' WHERE id=$1", [gw.id]);
+    const fixtures = (await db.query('SELECT * FROM fixtures WHERE gameweek_id=$1 AND NOT finished', [gw.id])).rows;
+    for (const f of fixtures) {
+      const hs = poisson(1.35), as = poisson(1.05);
+      const home = simulateSide(players.filter((p) => p.club_id === f.home_club_id), hs, as);
+      const away = simulateSide(players.filter((p) => p.club_id === f.away_club_id), as, hs);
+      // Bonus 3-2-1 to the best performers of the match
+      const all = [...home, ...away].map((s) => {
+        const conceded = home.includes(s) ? as : hs;
+        return { s, pts: G.scoreStats({ ...s, goals_conceded: conceded }, s.position).total + s.goals + Math.random() };
+      }).sort((a, b) => b.pts - a.pts);
+      [3, 2, 1].forEach((b, i) => { if (all[i]) all[i].s.bonus = b; });
+      await saveResult(db, f.id, { home_score: hs, away_score: as, started: true, finished: true, stats: [...home, ...away] });
+      done++;
+    }
+  });
+  await G.computeGameweek(gw.id);
+  res.json({ ok: true, simulated: done });
 }));
 
 /* ---------- Users ---------- */
