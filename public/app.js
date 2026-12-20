@@ -1987,6 +1987,15 @@ async function admUsers(el) {
     if (S.me) await refreshTeam();
   } catch (e) { $app.innerHTML = `<div class="card empty-state"><h2>Can't reach the server</h2><p>${esc(e.message)}</p></div>`; return; }
   render();
+  // New version deployed? Reload quietly on the next page change, or right away when the tab comes back into view.
+  const myVersion = (document.querySelector('meta[name=app-version]') || {}).content;
+  let stale = false;
+  const checkVersion = async () => {
+    try { const { version } = await api('/version'); if (myVersion && version && version !== myVersion) stale = true; } catch { /* offline */ }
+  };
+  setInterval(checkVersion, 120000);
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { await checkVersion(); if (stale && !document.querySelector('.modal-bg')) location.reload(); } });
+  window.addEventListener('hashchange', () => { if (stale) location.reload(); });
   setInterval(() => document.querySelectorAll('.countdown[data-deadline]').forEach((c) => {
     c.innerHTML = countdown(c.dataset.deadline);
     if (new Date(c.dataset.deadline) <= Date.now() && !c.dataset.done) { c.dataset.done = '1'; refreshBoot().then(() => render(true)); }

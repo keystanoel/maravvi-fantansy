@@ -4,6 +4,12 @@ const cookieParser = require('cookie-parser');
 const { migrate } = require('./db');
 const { loadUser } = require('./auth');
 
+// Version = deployed commit (Railway) or start time; used for cache-busting and "new version" detection
+const fs = require('fs');
+const VERSION = (process.env.RAILWAY_GIT_COMMIT_SHA || String(Date.now())).slice(0, 12);
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8')
+  .replace('/styles.css', `/styles.css?v=${VERSION}`).replace('/app.js', `/app.js?v=${VERSION}`)
+  .replace('<head>', `<head>\n  <meta name="app-version" content="${VERSION}" />`);
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
@@ -14,10 +20,16 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api', require('./routes/game'));
+app.get('/api/version', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ version: VERSION }); });
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+const sendIndex = (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); };
+app.get(['/', '/index.html'], sendIndex);
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  extensions: ['html'],
+  setHeaders: (res, file) => { if (/\.(js|css)$/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); },
+}));
+app.get('*', sendIndex);
 
 // Error handler: rule errors become friendly 400s
 // eslint-disable-next-line no-unused-vars
