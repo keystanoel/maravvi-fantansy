@@ -118,8 +118,9 @@ function renderChrome() {
 const routes = {
   '': pageHome, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
-  leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw), results: (gw) => pageMatches('results', gw),
-  table: () => pageMatches('table'), match: pageMatch, stats: pageStats, rules: pageRules,
+  leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
+  stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
+  table: () => pageMatches('table'), match: pageMatch, rules: pageRules,
   profile: pageProfile, admin: pageAdmin,
 };
 const LIVE_PAGES = new Set(['', 'fixtures', 'results', 'table', 'match', 'points', 'league']);
@@ -370,6 +371,8 @@ async function showPlayer(id) {
       <div class="stat"><div class="v">${S.players[id]?.form ?? 0}</div><div class="l">Form</div></div>
       <div class="stat"><div class="v">${S.players[id]?.selected_by ?? 0}%</div><div class="l">Selected by</div></div></div>
     <h3>Upcoming</h3>${d.upcoming.length ? d.upcoming.map((f) => `<div class="small">GW${f.gw} · ${f.home_club_id === p.club_id ? `${esc(C(f.away_club_id).name)} (H)` : `${esc(C(f.home_club_id).name)} (A)`} · ${fmtDate(f.kickoff)}</div>`).join('') : '<p class="muted small">No upcoming fixtures.</p>'}
+    ${d.history.length ? (() => { const byGw = {}; d.history.forEach((h) => { byGw[h.gw] = (byGw[h.gw] || 0) + h.points; }); const e = Object.entries(byGw); const mx = Math.max(1, ...e.map(([, v]) => v));
+      return `<h3 style="margin-top:1rem">Points per gameweek</h3><div class="vbars">${e.map(([g, v]) => `<div class="vb" style="height:${Math.max(2, (Math.max(0, v) / mx) * 100)}%" title="GW${g}: ${v} pts"><b>${v}</b><span>${g}</span></div>`).join('')}</div>`; })() : ''}
     <h3 style="margin-top:1rem">This season</h3>
     ${d.history.length ? `<div class="table-wrap"><table><tr><th>GW</th><th>Opp</th><th class="num">Min</th><th class="num">G</th><th class="num">A</th><th class="num">CS</th><th class="num">Bonus</th><th class="num">Pts</th></tr>
       ${d.history.map((h) => { const home = h.home_club_id === p.club_id; return `<tr><td>${h.gw}</td><td>${esc(C(home ? h.away_club_id : h.home_club_id).short_name)} ${home ? '(H)' : '(A)'} ${h.home_score ?? ''}-${h.away_score ?? ''}</td><td class="num">${h.minutes}</td><td class="num">${h.goals}</td><td class="num">${h.assists}</td><td class="num">${h.minutes >= 60 && h.goals_conceded === 0 ? 1 : 0}</td><td class="num">${h.bonus}</td><td class="num"><b>${h.points}</b></td></tr>`; }).join('')}</table></div>`
@@ -1005,27 +1008,200 @@ async function pageMatch(id) {
   $app.querySelectorAll('[data-fixture]').forEach((el) => el.onclick = () => showFixture(Number(el.dataset.fixture)));
 }
 
-/* ======================= Stats ======================= */
-async function pageStats() {
-  const f = { pos: 'ALL', club: '', sort: 'total_points', q: '' };
-  function draw() {
-    let list = S.boot.players.filter((p) => (f.pos === 'ALL' || p.position === f.pos) && (!f.club || p.club_id === Number(f.club)) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())));
-    list.sort((a, b) => b[f.sort] - a[f.sort]);
-    const cols = [['price', 'Price'], ['total_points', 'Pts'], ['form', 'Form'], ['selected_by', 'Sel %'], ['goals', 'G'], ['assists', 'A'], ['clean_sheets', 'CS'], ['bonus', 'Bonus'], ['minutes', 'Min']];
-    $app.innerHTML = `<h1>Player statistics</h1>
-      <div class="card"><div class="tabs">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((p) => `<button data-pos="${p}" class="${f.pos === p ? 'on' : ''}">${p === 'ALL' ? 'All players' : POS_NAME[p]}</button>`).join('')}</div>
-        <div class="inline" style="flex-wrap:nowrap"><input id="q" placeholder="Search" value="${esc(f.q)}" style="flex:2"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div></div>
-      <div class="card flush"><div class="table-wrap"><table><tr><th>Player</th>${cols.map(([k, l]) => `<th class="num click" data-sort="${k}" style="cursor:pointer">${l}${f.sort === k ? ' ▼' : ''}</th>`).join('')}</tr>
-        ${list.slice(0, 200).map((p) => `<tr class="click" data-info="${p.id}"><td><span class="pos ${p.position}">${p.position}</span> <b>${esc(p.name)}</b> <span class="tiny muted">${esc(C(p.club_id).short_name)}</span>${p.status !== 'a' ? ' <span class="pill red">!</span>' : ''}</td>
-          ${cols.map(([k]) => `<td class="num">${k === 'price' ? money(p[k]) : p[k]}</td>`).join('')}</tr>`).join('')}</table></div></div>`;
-    $app.querySelectorAll('[data-pos]').forEach((b) => b.onclick = () => { f.pos = b.dataset.pos; draw(); });
-    $app.querySelectorAll('[data-sort]').forEach((b) => b.onclick = () => { f.sort = b.dataset.sort; draw(); });
-    document.getElementById('club').onchange = (e) => { f.club = e.target.value; draw(); };
-    const q = document.getElementById('q');
-    q.oninput = debounce(() => { f.q = q.value; draw(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250);
-    bindPlayerInfo($app);
+/* ======================= Stats centre ======================= */
+const SERIES = ['#257de0', '#f47230', '#00b894']; // validated categorical slots 1-3
+
+/** Horizontal bar list: one hue, value labels, hover title. */
+function hbars(items, { fmt = (v) => v, onClick = 'info' } = {}) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return `<div class="hbars">${items.map((i) => `<div class="hb" ${i.id ? `data-${onClick}="${i.id}"` : ''} title="${esc(i.label)}: ${fmt(i.value)}">
+    <div class="hb-l"><b>${esc(i.label)}</b>${i.sub ? `<span class="tiny muted"> ${esc(i.sub)}</span>` : ''}</div>
+    <div class="hb-track"><div class="hb-bar" style="width:${Math.max(2, (i.value / max) * 100)}%"></div></div>
+    <div class="hb-v">${fmt(i.value)}</div></div>`).join('') || '<p class="muted small">No data yet.</p>'}</div>`;
+}
+
+/** Line chart with crosshair tooltip. series: [{name, values:[...]}], labels: [...] */
+function lineChart(id, labels, series, { height = 220 } = {}) {
+  if (!labels.length) return '<p class="muted small">No gameweeks played yet.</p>';
+  const W = 640, H = height, L = 34, R = 12, T = 12, B = 26;
+  const all = series.flatMap((s) => s.values).filter((v) => v != null);
+  const max = Math.max(10, Math.ceil(Math.max(...all) / 10) * 10);
+  const x = (i) => L + (labels.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (labels.length - 1));
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => { const v = Math.round(max * f); return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${v}</text>`; }).join('');
+  const step = Math.ceil(labels.length / 12);
+  const xl = labels.map((l, i) => (i % step === 0 || i === labels.length - 1 ? `<text x="${x(i)}" y="${H - 6}" class="ax" text-anchor="middle">${l}</text>` : '')).join('');
+  const lines = series.map((s, k) => {
+    const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)])).filter(Boolean);
+    return `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round"/>
+      ${pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${SERIES[k]}" stroke="var(--card)" stroke-width="2"/>`).join('')}`;
+  }).join('');
+  const legend = series.length > 1 ? `<div class="legend-row">${series.map((s, k) => `<span><i style="background:${SERIES[k]}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
+  setTimeout(() => {
+    const el = document.getElementById(id); if (!el) return;
+    const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), cross = el.querySelector('.cross');
+    svg.addEventListener('mousemove', (e) => {
+      const r = svg.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * W;
+      let i = Math.round(((px - L) / (W - L - R)) * (labels.length - 1)); i = Math.max(0, Math.min(labels.length - 1, i));
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.style.display = '';
+      tip.innerHTML = `<b>GW ${labels[i]}</b>${series.map((s, k) => `<div><i style="background:${SERIES[k]}"></i>${esc(s.name)}: <b>${s.values[i] ?? '–'}</b></div>`).join('')}`;
+      tip.style.display = 'block'; tip.style.left = `${Math.min(r.width - 150, Math.max(0, (x(i) / W) * r.width + 10))}px`;
+    });
+    svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; cross.style.display = 'none'; });
+  });
+  return `<div class="chart" id="${id}">${legend}<div style="position:relative"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.map((s) => s.name).join(', '))} by gameweek">${grid}${xl}
+    <line class="cross" y1="${T}" y2="${H - B}" style="display:none"/>${lines}</svg><div class="tip"></div></div></div>`;
+}
+
+async function pageStats(tab = 'leaders', arg) {
+  const st = await api('/stats');
+  if (!S.fixtures) S.fixtures = await api('/fixtures');
+  const agg = Object.fromEntries(st.players.map((p) => [p.id, p]));
+  const players = S.boot.players.map((p) => {
+    const a = agg[p.id] || {};
+    const z = (k) => a[k] || 0;
+    return { ...p, apps: z('apps'), minutes: z('minutes'), goals: z('goals'), assists: z('assists'), clean_sheets: z('clean_sheets'),
+      goals_conceded: z('goals_conceded'), saves: z('saves'), pens_saved: z('pens_saved'), pens_missed: z('pens_missed'),
+      yellow: z('yellow'), red: z('red'), own_goals: z('own_goals'), bonus: z('bonus'), total_points: z('points'),
+      involvements: z('goals') + z('assists'), ppm: p.price ? Math.round((z('points') / p.price) * 10) / 10 : 0,
+      per90: z('minutes') ? Math.round(((z('goals') + z('assists')) / z('minutes')) * 900) / 10 : 0 };
+  });
+  const tabs = [['leaders', 'Leaders'], ['players', 'All players'], ['clubs', 'Clubs'], ['fantasy', 'Fantasy game'], ['dream', 'Team of the Week']];
+  const head = `<h1>Stats centre</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-go="#/stats/${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const sub = (p) => `${C(p.club_id).short_name} · ${p.position}`;
+  const top = (key, n = 5, filter = () => true) => players.filter((p) => p[key] > 0 && filter(p)).sort((a, b) => b[key] - a[key] || b.total_points - a.total_points).slice(0, n)
+    .map((p) => ({ id: p.id, label: p.name, sub: sub(p), value: p[key] }));
+  let body = '';
+
+  if (tab === 'leaders') {
+    const card = (title, items, fmt) => `<div class="card"><h3>${title}</h3>${hbars(items, { fmt })}</div>`;
+    body = `<div class="grid g3">
+      ${card('Fantasy points', top('total_points'))}
+      ${card('Goals', top('goals'))}
+      ${card('Assists', top('assists'))}
+      ${card('Goal involvements', top('involvements'))}
+      ${card('Clean sheets (GK & DEF)', top('clean_sheets', 5, (p) => p.position === 'GK' || p.position === 'DEF'))}
+      ${card('Saves', top('saves', 5, (p) => p.position === 'GK'))}
+      ${card('Bonus points', top('bonus'))}
+      ${card('Form (avg last 3 GWs)', top('form'))}
+      ${card('Points per million', top('ppm'), (v) => v.toFixed(1))}
+      ${card('Goals + assists per 90 (450+ min)', top('per90', 5, (p) => p.minutes >= 450), (v) => v.toFixed(1))}
+      ${card('Most selected', top('selected_by'), (v) => `${v}%`)}
+      ${card('Minutes played', top('minutes'))}
+      ${card('Yellow cards', top('yellow'))}
+      ${card('Red cards', top('red'))}
+      ${card('Penalties saved', top('pens_saved'))}
+      ${card('Penalties missed', top('pens_missed'))}
+      ${card('Own goals', top('own_goals'))}
+      ${card('Most expensive', top('price'), (v) => `MK ${money(v)}m`)}
+    </div>`;
+  } else if (tab === 'players') {
+    const f = S.statF || (S.statF = { pos: 'ALL', club: '', sort: 'total_points', q: '' });
+    const cols = [['price', 'Price'], ['total_points', 'Pts'], ['form', 'Form'], ['ppm', 'Pts/£m'], ['selected_by', 'Sel%'], ['apps', 'Apps'], ['minutes', 'Min'],
+      ['goals', 'G'], ['assists', 'A'], ['clean_sheets', 'CS'], ['goals_conceded', 'GC'], ['saves', 'Sv'], ['pens_saved', 'PS'], ['pens_missed', 'PM'],
+      ['yellow', 'YC'], ['red', 'RC'], ['own_goals', 'OG'], ['bonus', 'Bon']];
+    let list = players.filter((p) => (f.pos === 'ALL' || p.position === f.pos) && (!f.club || p.club_id === Number(f.club)) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())));
+    list.sort((a, b) => (b[f.sort] - a[f.sort]) || (b.total_points - a.total_points));
+    S.statList = list;
+    body = `<div class="card"><div class="tabs" style="margin-bottom:.5rem">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((p) => `<button data-pos="${p}" class="${f.pos === p ? 'on' : ''}">${p === 'ALL' ? 'All' : POS_NAME[p]}</button>`).join('')}</div>
+      <div class="inline" style="flex-wrap:nowrap"><input id="q" placeholder="Search player" value="${esc(f.q)}" style="flex:2"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn ghost sm" id="csv">Download CSV</button></div></div>
+      <div class="card flush"><div class="table-wrap" style="max-height:70vh"><table><tr><th>Player</th>${cols.map(([k, l]) => `<th class="num" data-sort="${k}" style="cursor:pointer" title="Sort by ${l}">${l}${f.sort === k ? ' ▼' : ''}</th>`).join('')}</tr>
+      ${list.slice(0, 300).map((p) => `<tr class="click" data-info="${p.id}"><td><span class="pos ${p.position}">${p.position}</span> <b>${esc(p.name)}</b> <span class="tiny muted">${esc(C(p.club_id).short_name)}</span></td>
+        ${cols.map(([k]) => `<td class="num">${k === 'price' ? money(p[k]) : p[k]}</td>`).join('')}</tr>`).join('')}</table></div></div>
+      <p class="tiny muted">${list.length} players. Tap a column to sort. CS = clean sheets, GC = goals conceded, Sv = saves, PS/PM = penalties saved/missed, OG = own goals.</p>`;
+  } else if (tab === 'clubs') {
+    const table = computeTable(S.fixtures);
+    const byClub = {};
+    S.boot.clubs.forEach((c) => { byClub[c.id] = { club: c, cs: 0, home: { w: 0, d: 0, l: 0 }, away: { w: 0, d: 0, l: 0 }, yellow: 0, red: 0, fpts: 0, scorers: {} }; });
+    S.fixtures.filter((f) => f.finished && f.home_score != null).forEach((f) => {
+      const h = byClub[f.home_club_id], a = byClub[f.away_club_id]; if (!h || !a) return;
+      if (f.away_score === 0) h.cs++; if (f.home_score === 0) a.cs++;
+      const r = f.home_score > f.away_score ? ['w', 'l'] : f.home_score < f.away_score ? ['l', 'w'] : ['d', 'd'];
+      h.home[r[0]]++; a.away[r[1]]++;
+    });
+    players.forEach((p) => { const c = byClub[p.club_id]; if (!c) return; c.yellow += p.yellow; c.red += p.red; c.fpts += p.total_points; });
+    const rows = table.map((t) => ({ ...t, ...byClub[t.club.id] }));
+    const barItems = (fn) => rows.map((r) => ({ label: r.club.name, value: fn(r) })).sort((a, b) => b.value - a.value);
+    const topScorer = (cid) => players.filter((p) => p.club_id === cid && p.goals).sort((a, b) => b.goals - a.goals)[0];
+    body = `<div class="card flush"><div class="table-wrap"><table><tr><th class="num">#</th><th>Club</th><th class="num">P</th><th class="num">GF</th><th class="num">GA</th><th class="num">GF/game</th><th class="num">Clean sheets</th><th>Home W-D-L</th><th>Away W-D-L</th><th class="num">YC</th><th class="num">RC</th><th class="num">Fantasy pts</th><th>Top scorer</th></tr>
+      ${rows.map((r) => { const ts = topScorer(r.club.id); return `<tr class="click" data-href="#/results/club-${r.club.id}"><td class="num">${r.pos}</td><td><span class="club-dot" style="background:${r.club.color}"></span><b>${esc(r.club.name)}</b></td><td class="num">${r.p}</td><td class="num">${r.gf}</td><td class="num">${r.ga}</td>
+        <td class="num">${r.p ? (r.gf / r.p).toFixed(2) : '–'}</td><td class="num">${r.cs}</td><td>${r.home.w}-${r.home.d}-${r.home.l}</td><td>${r.away.w}-${r.away.d}-${r.away.l}</td><td class="num">${r.yellow}</td><td class="num">${r.red}</td><td class="num">${r.fpts}</td>
+        <td class="small">${ts ? `${esc(ts.name)} (${ts.goals})` : '–'}</td></tr>`; }).join('')}</table></div></div>
+      <div class="grid g3">
+        <div class="card"><h3>Goals scored</h3>${hbars(barItems((r) => r.gf))}</div>
+        <div class="card"><h3>Goals conceded</h3>${hbars(barItems((r) => r.ga))}</div>
+        <div class="card"><h3>Clean sheets</h3>${hbars(barItems((r) => r.cs))}</div>
+        <div class="card"><h3>Points</h3>${hbars(barItems((r) => r.pts))}</div>
+        <div class="card"><h3>Fantasy points earned</h3>${hbars(barItems((r) => r.fpts))}</div>
+        <div class="card"><h3>Yellow cards</h3>${hbars(barItems((r) => r.yellow))}</div>
+      </div>`;
+  } else if (tab === 'fantasy') {
+    const played = S.boot.gameweeks.filter((g) => new Date(g.deadline) <= Date.now() && g.avg != null);
+    const labels = played.map((g) => g.number);
+    const mine = Object.fromEntries(st.myHistory.map((h) => [h.gw, h.points]));
+    const series = [{ name: 'Average', values: played.map((g) => g.avg) }, { name: 'Highest', values: played.map((g) => g.highest) }];
+    if (st.myHistory.length) series.push({ name: 'You', values: played.map((g) => mine[g.number] ?? null) });
+    const lastGw = played.length ? played[played.length - 1].number : null;
+    const caps = st.captains.filter((c) => c.gw === lastGw).sort((a, b) => b.n - a.n).slice(0, 8)
+      .map((c) => ({ id: c.id, label: P(c.id)?.name || '?', sub: P(c.id) ? sub(P(c.id)) : '', value: c.n }));
+    const chipsBy = {}; st.chips.forEach((c) => { chipsBy[c.chip] = (chipsBy[c.chip] || 0) + c.n; });
+    const moves = (list) => list.map((m) => ({ id: m.id, label: P(m.id)?.name || '?', sub: P(m.id) ? sub(P(m.id)) : '', value: m.n }));
+    const tr = st.transfers.map((t) => ({ label: `Gameweek ${t.gw}`, value: t.n }));
+    const m = st.managers;
+    body = `<div class="grid g4" style="margin-bottom:1rem">
+        <div class="stat"><div class="v">${m.teams}</div><div class="l">Teams playing</div></div>
+        <div class="stat"><div class="v">${m.avg_total ?? 0}</div><div class="l">Average total points</div></div>
+        <div class="stat"><div class="v">${m.top_total ?? 0}</div><div class="l">Top total points</div></div>
+        <div class="stat"><div class="v">${m.avg_value ? `MK ${m.avg_value}m` : '–'}</div><div class="l">Average team value</div></div></div>
+      <div class="card"><h2>Points per gameweek</h2>${lineChart('gwChart', labels, series)}</div>
+      <div class="grid g3">
+        <div class="card"><h3>Most captained${lastGw ? ` · GW${lastGw}` : ''}</h3>${hbars(caps)}</div>
+        <div class="card"><h3>Most transferred in${S.boot.next ? ` · GW${S.boot.next}` : ''}</h3>${hbars(moves(st.moves.in))}</div>
+        <div class="card"><h3>Most transferred out${S.boot.next ? ` · GW${S.boot.next}` : ''}</h3>${hbars(moves(st.moves.out))}</div>
+        <div class="card"><h3>Chips played</h3>${hbars(['wildcard', 'bench_boost', 'triple_captain'].map((c) => ({ label: chipName(c), value: chipsBy[c] || 0 })))}</div>
+        <div class="card"><h3>Transfers made</h3>${hbars(tr)}</div>
+        <div class="card"><h3>Most selected</h3>${hbars(top('selected_by', 8), { fmt: (v) => `${v}%` })}</div>
+      </div>`;
+  } else if (tab === 'dream') {
+    const gws = [...new Set(st.gwPlayers.map((g) => g.gw))].sort((a, b) => a - b);
+    const gw = Number(arg) || gws[gws.length - 1];
+    const pts = st.gwPlayers.filter((g) => g.gw === gw).map((g) => ({ ...P(g.id), points: g.points })).filter((p) => p.id);
+    const pick = (list) => {
+      const by = (pos) => list.filter((p) => p.position === pos).sort((a, b) => b.points - a.points);
+      const xi = [...by('GK').slice(0, 1), ...by('DEF').slice(0, 3), ...by('MID').slice(0, 2), ...by('FWD').slice(0, 1)];
+      const limits = { DEF: 5, MID: 5, FWD: 3 };
+      const rest = list.filter((p) => p.position !== 'GK' && !xi.includes(p)).sort((a, b) => b.points - a.points);
+      for (const p of rest) { if (xi.length >= 11) break; if (xi.filter((x) => x.position === p.position).length < limits[p.position]) xi.push(p); }
+      return xi;
+    };
+    const xi = pick(pts);
+    const star = xi.slice().sort((a, b) => b.points - a.points)[0];
+    const rows = ['GK', 'DEF', 'MID', 'FWD'].map((pos) => xi.filter((p) => p.position === pos).map((p) => ({ p, key: p.id, sub: `${p.points} pts`, badge: p === star ? '★' : '' })));
+    const seasonXI = pick(players.filter((p) => p.total_points > 0).map((p) => ({ ...p, points: p.total_points })));
+    const srows = ['GK', 'DEF', 'MID', 'FWD'].map((pos) => seasonXI.filter((p) => p.position === pos).map((p) => ({ p, key: p.id, sub: `${p.points} pts` })));
+    body = gws.length ? `<div class="split"><div class="card"><div class="card-head"><h2>Team of the Week</h2><select id="dgw" style="width:auto">${gws.map((g) => `<option value="${g}" ${g === gw ? 'selected' : ''}>Gameweek ${g}</option>`).join('')}</select></div>
+        ${pitchHTML(rows)}<p class="small" style="margin-top:.6rem">★ Player of the week: <b>${star ? `${esc(star.name)} (${C(star.club_id).short_name}) — ${star.points} pts` : '–'}</b> · Team total <b>${xi.reduce((t, p) => t + p.points, 0)} pts</b></p></div>
+      <div class="card"><h2>Team of the Season</h2>${pitchHTML(srows)}<p class="small" style="margin-top:.6rem">Team total <b>${seasonXI.reduce((t, p) => t + p.points, 0)} pts</b></p></div></div>`
+      : '<div class="card empty-state">The Team of the Week appears once a gameweek has been played.</div>';
   }
-  draw();
+  $app.innerHTML = head + body;
+  bindGo(); bindRowLinks(); bindPlayerInfo($app);
+  $app.querySelectorAll('.pl[data-key]').forEach((el) => el.onclick = () => showPlayer(Number(el.dataset.key)));
+  const dg = document.getElementById('dgw'); if (dg) dg.onchange = (e) => { location.hash = `#/stats/dream/${e.target.value}`; };
+  if (tab === 'players') {
+    const f = S.statF;
+    $app.querySelectorAll('[data-pos]').forEach((b) => b.onclick = () => { f.pos = b.dataset.pos; pageStats('players'); });
+    $app.querySelectorAll('[data-sort]').forEach((b) => b.onclick = () => { f.sort = b.dataset.sort; pageStats('players'); });
+    document.getElementById('club').onchange = (e) => { f.club = e.target.value; pageStats('players'); };
+    const q = document.getElementById('q');
+    q.oninput = debounce(async () => { f.q = q.value; await pageStats('players'); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300);
+    document.getElementById('csv').onclick = () => {
+      const keys = ['name', 'position', 'club', 'price', 'total_points', 'form', 'ppm', 'selected_by', 'apps', 'minutes', 'goals', 'assists', 'clean_sheets', 'goals_conceded', 'saves', 'pens_saved', 'pens_missed', 'yellow', 'red', 'own_goals', 'bonus'];
+      const lines = [keys.join(',')].concat(S.statList.map((p) => keys.map((k) => (k === 'club' ? C(p.club_id).name : p[k])).map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')));
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'maravvi-fantasy-player-stats.csv'; a.click();
+    };
+  }
 }
 
 /* ======================= Rules ======================= */

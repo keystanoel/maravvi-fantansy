@@ -277,6 +277,47 @@ r.get('/players/:id', wrap(async (req, res) => {
   res.json({ player: p, history, upcoming });
 }));
 
+/* ---------- Stats centre ---------- */
+r.get('/stats', wrap(async (req, res) => {
+  const players = (await query(`
+    SELECT ps.player_id AS id,
+      COUNT(*) FILTER (WHERE ps.minutes > 0)::int AS apps,
+      SUM(ps.minutes)::int AS minutes, SUM(ps.goals)::int AS goals, SUM(ps.assists)::int AS assists,
+      COUNT(*) FILTER (WHERE ps.minutes >= 60 AND ps.goals_conceded = 0)::int AS clean_sheets,
+      SUM(ps.goals_conceded)::int AS goals_conceded, SUM(ps.saves)::int AS saves,
+      SUM(ps.pens_saved)::int AS pens_saved, SUM(ps.pens_missed)::int AS pens_missed,
+      SUM(ps.yellow)::int AS yellow, SUM(ps.red)::int AS red, SUM(ps.own_goals)::int AS own_goals,
+      SUM(ps.bonus)::int AS bonus, SUM(ps.points)::int AS points
+    FROM player_stats ps GROUP BY ps.player_id`)).rows;
+  const gwPlayers = (await query(`
+    SELECT g.number AS gw, ps.player_id AS id, SUM(ps.points)::int AS points
+      FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id JOIN gameweeks g ON g.id=f.gameweek_id
+     GROUP BY g.number, ps.player_id`)).rows;
+  const captains = (await query(`
+    SELECT g.number AS gw, pk.player_id AS id, COUNT(*)::int AS n
+      FROM picks pk JOIN gameweeks g ON g.id=pk.gameweek_id
+     WHERE pk.is_captain AND g.deadline <= NOW() GROUP BY g.number, pk.player_id`)).rows;
+  const chips = (await query(`
+    SELECT g.number AS gw, ge.chip, COUNT(*)::int AS n FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+     WHERE ge.chip IS NOT NULL AND g.deadline <= NOW() GROUP BY g.number, ge.chip`)).rows;
+  const transfers = (await query(`
+    SELECT g.number AS gw, COUNT(*)::int AS n FROM transfers t JOIN gameweeks g ON g.id=t.gameweek_id GROUP BY g.number`)).rows;
+  const next = (await query('SELECT id FROM gameweeks WHERE deadline > NOW() ORDER BY number LIMIT 1')).rows[0];
+  let moves = { in: [], out: [] };
+  if (next) {
+    moves.in = (await query('SELECT player_in AS id, COUNT(*)::int n FROM transfers WHERE gameweek_id=$1 GROUP BY 1 ORDER BY 2 DESC LIMIT 10', [next.id])).rows;
+    moves.out = (await query('SELECT player_out AS id, COUNT(*)::int n FROM transfers WHERE gameweek_id=$1 GROUP BY 1 ORDER BY 2 DESC LIMIT 10', [next.id])).rows;
+  }
+  const managers = (await query(`SELECT COUNT(*)::int AS teams, ROUND(AVG(total_points))::int AS avg_total, MAX(total_points)::int AS top_total,
+      (SELECT ROUND(AVG(v),1) FROM (SELECT SUM(p.price) + MAX(e2.bank) v FROM squad_players sp JOIN players p ON p.id=sp.player_id
+         JOIN entries e2 ON e2.user_id=sp.user_id GROUP BY sp.user_id) x) AS avg_value
+    FROM entries`)).rows[0];
+  const myHistory = req.user ? (await query(`
+    SELECT g.number AS gw, ge.points FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+     WHERE ge.user_id=$1 AND g.deadline <= NOW() ORDER BY g.number`, [req.user.id])).rows : [];
+  res.json({ players, gwPlayers, captains, chips, transfers, moves, managers, myHistory });
+}));
+
 /* ---------- Leagues ---------- */
 async function standings(leagueId, startGw, page = 1) {
   const limit = 50;
