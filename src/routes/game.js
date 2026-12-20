@@ -68,7 +68,10 @@ r.get('/my-team', requireUser, wrap(async (req, res) => {
       [req.user.id])).rows.map((s) => ({ ...s, selling_price: sellingPrice(s.purchase_price, s.price) }));
     const value = round1(squad.reduce((t, s) => t + s.selling_price, 0));
     const rank = (await db.query('SELECT COUNT(*)::int + 1 AS r FROM entries WHERE total_points > $1', [entry.total_points])).rows[0].r;
+    const chipHistory = (await db.query(`SELECT g.number AS gw, ge.chip FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+       WHERE ge.user_id=$1 AND ge.chip IS NOT NULL ORDER BY g.number`, [req.user.id])).rows;
     return {
+      chipHistory,
       entry: { ...entry, overall_rank: rank, team_value: value, unlimited_transfers: next ? next.number === entry.first_gw : false },
       squad, picks,
       next: next ? { number: next.number, deadline: next.deadline } : null,
@@ -138,7 +141,7 @@ r.post('/my-team/transfers', requireUser, wrap(async (req, res) => {
     const sellTotal = outRows.reduce((t, s) => t + sellingPrice(s.purchase_price, s.price), 0);
     const buyTotal = incoming.reduce((t, p) => t + Number(p.price), 0);
     const newBank = round1(Number(entry.bank) + sellTotal - buyTotal);
-    if (newBank < 0) throw new RuleError(`Not enough money: you'd be MK ${Math.abs(newBank).toFixed(1)}m short.`);
+    if (newBank < 0) throw new RuleError(`Not enough money: you'd be K${Math.abs(newBank).toFixed(1)}m short.`);
     const newSquad = squad.filter((s) => !out.includes(s.id)).concat(incoming);
     validateSquad(newSquad, Infinity);
 
@@ -279,7 +282,7 @@ r.get('/players/:id', wrap(async (req, res) => {
 
 /* ---------- News ---------- */
 r.get('/news', wrap(async (req, res) => {
-  const { rows } = await query(`SELECT n.id, n.title, n.body, n.image_url, n.created_at, u.name AS author
+  const { rows } = await query(`SELECT n.id, n.title, n.body, n.image_url, n.video_url, n.category, n.created_at, u.name AS author
     FROM news n LEFT JOIN users u ON u.id=n.author_id ORDER BY n.created_at DESC LIMIT 50`);
   res.json(rows);
 }));

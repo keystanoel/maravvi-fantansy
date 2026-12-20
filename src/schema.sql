@@ -189,3 +189,5 @@ CREATE TABLE IF NOT EXISTS news (
   author_id  INT REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE news ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'league'; -- league | fantasy | highlight
+ALTER TABLE news ADD COLUMN IF NOT EXISTS video_url TEXT;

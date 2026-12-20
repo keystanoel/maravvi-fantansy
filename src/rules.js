@@ -48,7 +48,7 @@ function validateSquad(players, budget = RULES.budget) {
     throw new RuleError(`No more than ${RULES.maxPerClub} players from one club.`);
   }
   cost = Math.round(cost * 10) / 10;
-  if (cost > budget + 1e-9) throw new RuleError(`Squad costs MK ${cost.toFixed(1)}m, over your budget of ${budget.toFixed(1)}m.`);
+  if (cost > budget + 1e-9) throw new RuleError(`Squad costs K${cost.toFixed(1)}m, over your budget of ${budget.toFixed(1)}m.`);
   return cost;
 }
 
