@@ -50,6 +50,34 @@ function modal(html, { wide = false } = {}) {
   document.body.appendChild(bg);
   return { el: bg.querySelector('.modal'), close };
 }
+
+/**
+ * Themed replacement for window.confirm(). Resolves true/false.
+ * The first paragraph is the title, the rest the explanation.
+ */
+function ask(message, { ok, cancel = 'Cancel', danger, typeToConfirm } = {}) {
+  const [title, ...rest] = String(message).split(/\n\s*\n/);
+  const isDanger = danger ?? /delete|remove|leave|finali[sz]e/i.test(title);
+  const okLabel = ok || (/^delete/i.test(title) ? 'Delete' : /^leave/i.test(title) ? 'Leave' : /^remove/i.test(title) ? 'Remove' : 'Confirm');
+  return new Promise((resolve) => {
+    const m = modal(`<div class="dialog-icon ${isDanger ? 'danger' : ''}">${isDanger ? '!' : '?'}</div>
+      <h2 class="center">${esc(title)}</h2>${rest.map((r) => `<p class="center muted">${esc(r)}</p>`).join('')}
+      ${typeToConfirm ? `<label class="center">Type <b>${esc(typeToConfirm)}</b> to confirm</label><input id="askType" autocomplete="off" class="center">` : ''}
+      <div class="dialog-btns"><button class="btn ghost" data-no>${esc(cancel)}</button><button class="btn ${isDanger ? 'red' : 'white'}" data-yes ${typeToConfirm ? 'disabled' : ''}>${esc(okLabel)}</button></div>`);
+    m.el.parentElement.classList.add('dialog-bg');
+    m.el.classList.add('dialog');
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; m.close(); document.removeEventListener('keydown', onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') finish(false); if (e.key === 'Enter' && !m.el.querySelector('[data-yes]').disabled) finish(true); };
+    document.addEventListener('keydown', onKey);
+    m.el.querySelector('[data-no]').onclick = () => finish(false);
+    m.el.querySelector('[data-yes]').onclick = () => finish(true);
+    m.el.parentElement.addEventListener('click', (e) => { if (e.target === m.el.parentElement) finish(false); });
+    const ti = m.el.querySelector('#askType');
+    if (ti) { ti.focus(); ti.oninput = () => { m.el.querySelector('[data-yes]').disabled = ti.value.trim() !== typeToConfirm; }; } else m.el.querySelector('[data-yes]').focus();
+  });
+}
+
 const modalHead = (title, sub = '') => `<div class="modal-head"><div><h2>${title}</h2>${sub ? `<div class="muted small">${sub}</div>` : ''}</div><button class="modal-close" data-close>&times;</button></div>`;
 
 async function refreshBoot() {
@@ -710,7 +738,7 @@ function chipsRow(list, t) {
 function bindChips() {
   $app.querySelectorAll('[data-chip]').forEach((b) => b.onclick = async () => {
     const c = b.dataset.chip, act = b.dataset.act;
-    if (act === 'play' && !confirm(`Play ${chipName(c)} this gameweek?\n\n${chipDesc[c]}.${c === 'wildcard' ? ' A wildcard cannot be cancelled.' : ''}`)) return;
+    if (act === 'play' && !await ask(`Play ${chipName(c)} this gameweek?\n\n${chipDesc[c]}.${c === 'wildcard' ? ' A wildcard cannot be cancelled.' : ''}`, { ok: `Play ${chipName(c)}`, danger: false })) return;
     try {
       await api('/my-team/chip', { method: 'POST', body: { chip: c, action: act } });
       await refreshTeam(); toast(act === 'play' ? `${chipName(c)} activated.` : `${chipName(c)} cancelled.`, 'ok');
@@ -1190,11 +1218,11 @@ async function pageLeague(id, pageArg) {
   $app.querySelectorAll('[data-href]').forEach((r) => r.addEventListener('click', (e) => { if (!e.target.closest('button')) location.hash = r.dataset.href; }));
   const sh = document.getElementById('share'); if (sh) sh.onclick = () => shareCode(l);
   const lv = document.getElementById('leave');
-  if (lv) lv.onclick = async () => { if (confirm('Leave this league?')) { await api(`/leagues/${id}/leave`, { method: 'POST' }); location.hash = '#/leagues'; } };
+  if (lv) lv.onclick = async () => { if (await ask('Leave this league?')) { await api(`/leagues/${id}/leave`, { method: 'POST' }); location.hash = '#/leagues'; } };
   const del = document.getElementById('del');
-  if (del) del.onclick = async () => { if (confirm('Delete this league for everyone?')) { await api(`/leagues/${id}`, { method: 'DELETE' }); location.hash = '#/leagues'; } };
+  if (del) del.onclick = async () => { if (await ask('Delete this league?\n\nIt is removed for every member.')) { await api(`/leagues/${id}`, { method: 'DELETE' }); location.hash = '#/leagues'; } };
   $app.querySelectorAll('[data-kick]').forEach((b) => b.onclick = async () => {
-    if (confirm('Remove this team from the league?')) { await api(`/leagues/${id}/members/${b.dataset.kick}`, { method: 'DELETE' }); pageLeague(id, page); }
+    if (await ask('Remove this team from the league?')) { await api(`/leagues/${id}/members/${b.dataset.kick}`, { method: 'DELETE' }); pageLeague(id, page); }
   });
 }
 
@@ -1693,8 +1721,7 @@ async function admOverview(el) {
     try { const r = await api('/admin/generate-season', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(`Created ${r.gameweeks} gameweeks of ${S.boot.clubs.length / 2} matches.`, 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); btn.disabled = false; btn.textContent = 'Generate season'; }
   };
   document.getElementById('delSeason').onclick = async () => {
-    if (!confirm('Delete ALL gameweeks, fixtures and results? Managers keep their squads.')) return;
-    if (prompt('Type DELETE to confirm') !== 'DELETE') return;
+    if (!(await ask('Delete the whole season?\n\nAll gameweeks, fixtures and results will be removed. Managers keep their squads.', { typeToConfirm: 'DELETE' }))) return;
     try { await api('/admin/season', { method: 'DELETE' }); toast('Season deleted.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
   };
 }
@@ -1718,7 +1745,7 @@ async function admNews(el, editId) {
   };
   const c = el.querySelector('#cancel'); if (c) c.onclick = () => admNews(el);
   el.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => admNews(el, Number(b.dataset.edit)));
-  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (confirm('Delete this article?')) { await api(`/admin/news/${b.dataset.del}`, { method: 'DELETE' }); admNews(el); } });
+  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (await ask('Delete this article?')) { await api(`/admin/news/${b.dataset.del}`, { method: 'DELETE' }); admNews(el); } });
 }
 
 async function admFeed(el) {
@@ -1759,7 +1786,7 @@ async function admFeed(el) {
   const busy = (b, t) => { b.disabled = true; b.textContent = t; };
   document.getElementById('autoT').onclick = async () => { await api('/admin/feed/auto', { method: 'PUT', body: { on: !st.auto } }); admFeed(el); };
   document.getElementById('imp').onclick = async (e) => {
-    if (!confirm('Import the real season from the feed?\n\nThis replaces the generated schedule (and its test results) with the real fixtures, adds the real clubs and squads, and removes unused sample players. Managers keep their teams.')) return;
+    if (!await ask('Import the real season from the feed?\n\nThis replaces the generated schedule (and its test results) with the real fixtures, adds the real clubs and squads, and removes unused sample players. Managers keep their teams.', { ok: 'Import season' })) return;
     busy(e.target, 'Importing… this can take a few minutes');
     try { const r = await api('/admin/feed/import', { method: 'POST', body: { replace: true } }); toast(`Imported ${r.fixtures.fixtures} fixtures, ${r.teams.teams} clubs, ${r.squads.total} players.`, 'ok'); await refreshBoot(); S.fixtures = null; admFeed(el); } catch (x) { toast(x.message, 'err'); admFeed(el); }
   };
@@ -1793,7 +1820,7 @@ async function admResults(el) {
 
 async function simulateGw(gwId, done) {
   const gw = S.boot.gameweeks.find((g) => g.id === gwId);
-  if (!confirm(`Simulate random results for every unplayed match in ${gw.name}?\n\nThis is for testing: it fills in scores and player stats and updates everyone's points.${new Date(gw.deadline) > new Date() ? ' The gameweek deadline will be moved to now, so teams lock.' : ''} Matches already marked full time are left as they are.`)) return;
+  if (!await ask(`Simulate random results for every unplayed match in ${gw.name}?\n\nThis is for testing: it fills in scores and player stats and updates everyone's points.${new Date(gw.deadline) > new Date() ? ' The gameweek deadline will be moved to now, so teams lock.' : ''} Matches already marked full time are left as they are.`, { ok: 'Simulate results' })) return;
   toast('Simulating…');
   try { const r = await api(`/admin/gameweeks/${gwId}/simulate`, { method: 'POST' }); toast(`Simulated ${r.simulated} matches and updated points.`, 'ok'); await done(); } catch (x) { toast(x.message, 'err'); }
 }
@@ -1843,8 +1870,8 @@ async function admGameweeks(el) {
   });
   el.querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => simulateGw(Number(b.dataset.sim), () => reloadAdmin()));
   el.querySelectorAll('[data-recalc]').forEach((b) => b.onclick = async () => { const r = await api(`/admin/gameweeks/${b.dataset.recalc}/recalculate`, { method: 'POST' }); toast(`Recalculated ${r.teams} teams.`, 'ok'); reloadAdmin(); });
-  el.querySelectorAll('[data-final]').forEach((b) => b.onclick = async () => { if (!confirm('Finalize this gameweek? Make sure all results are in.')) return; await api(`/admin/gameweeks/${b.dataset.final}/finalize`, { method: 'POST' }); toast('Gameweek finalized.', 'ok'); reloadAdmin(); });
-  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('Delete this gameweek, its fixtures and all picks for it?')) return; await api(`/admin/gameweeks/${b.dataset.del}`, { method: 'DELETE' }); reloadAdmin(); });
+  el.querySelectorAll('[data-final]').forEach((b) => b.onclick = async () => { if (!await ask('Finalize this gameweek?\n\nMake sure all results are in first.', { ok: 'Finalize', danger: false })) return; await api(`/admin/gameweeks/${b.dataset.final}/finalize`, { method: 'POST' }); toast('Gameweek finalized.', 'ok'); reloadAdmin(); });
+  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!await ask('Delete this gameweek?\n\nIts fixtures, results and everyone\'s picks for it are removed.')) return; await api(`/admin/gameweeks/${b.dataset.del}`, { method: 'DELETE' }); reloadAdmin(); });
   document.getElementById('ag').onsubmit = async (e) => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.deadline = fromLocalInput(d.deadline);
     try { await api('/admin/gameweeks', { method: 'POST', body: d }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
@@ -1873,7 +1900,7 @@ async function admFixtures(el) {
       body.kickoff = fromLocalInput(body.kickoff);
       try { await api(`/admin/fixtures/${id}`, { method: 'PUT', body }); toast('Saved.', 'ok'); S.fixtures = null; } catch (x) { toast(x.message, 'err'); }
     };
-    tr.querySelector('[data-del]').onclick = async () => { if (confirm('Delete this fixture and its stats?')) { await api(`/admin/fixtures/${id}`, { method: 'DELETE' }); S.fixtures = null; admFixtures(el); } };
+    tr.querySelector('[data-del]').onclick = async () => { if (await ask('Delete this fixture and its stats?')) { await api(`/admin/fixtures/${id}`, { method: 'DELETE' }); S.fixtures = null; admFixtures(el); } };
   });
   const af = document.getElementById('af');
   if (af) af.onsubmit = async (e) => {
@@ -1924,7 +1951,7 @@ function playerForm(p, el) {
     try { await api(p ? `/admin/players/${p.id}` : '/admin/players', { method: p ? 'PUT' : 'POST', body: d }); m.close(); await refreshBoot(); admPlayers(el); toast('Saved.', 'ok'); } catch (x) { m.el.querySelector('.err').textContent = x.message; }
   };
   const del = m.el.querySelector('#delP');
-  if (del) del.onclick = async () => { if (!confirm('Delete this player?')) return; try { await api(`/admin/players/${p.id}`, { method: 'DELETE' }); m.close(); await refreshBoot(); admPlayers(el); } catch (x) { m.el.querySelector('.err').textContent = x.message; } };
+  if (del) del.onclick = async () => { if (!await ask('Delete this player?')) return; try { await api(`/admin/players/${p.id}`, { method: 'DELETE' }); m.close(); await refreshBoot(); admPlayers(el); } catch (x) { m.el.querySelector('.err').textContent = x.message; } };
 }
 
 async function admClubs(el) {
@@ -1937,7 +1964,7 @@ async function admClubs(el) {
       <div><label>Colours</label><div class="inline" style="flex-wrap:nowrap"><input type="color" name="color" value="#0059a6" style="width:50px"><input type="color" name="color2" value="#ffffff" style="width:50px"></div></div><div><label>&nbsp;</label><button class="btn" type="submit">Add club</button></div></form></div>`;
   el.querySelectorAll('tr[data-c]').forEach((tr) => {
     tr.querySelector('[data-save]').onclick = async () => { const b = {}; tr.querySelectorAll('[data-k]').forEach((i) => { b[i.dataset.k] = i.value; }); try { await api(`/admin/clubs/${tr.dataset.c}`, { method: 'PUT', body: b }); toast('Saved.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
-    tr.querySelector('[data-del]').onclick = async () => { if (!confirm('Delete this club and its players?')) return; try { await api(`/admin/clubs/${tr.dataset.c}`, { method: 'DELETE' }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
+    tr.querySelector('[data-del]').onclick = async () => { if (!await ask('Delete this club?\n\nIts players are removed too.')) return; try { await api(`/admin/clubs/${tr.dataset.c}`, { method: 'DELETE' }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
   });
   document.getElementById('ac').onsubmit = async (e) => { e.preventDefault(); try { await api('/admin/clubs', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
 }
@@ -1949,7 +1976,7 @@ async function admUsers(el) {
       <td><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? 'checked' : ''} ${u.id === S.me.id ? 'disabled' : ''} style="width:auto"></td>
       <td>${u.id !== S.me.id ? `<button class="btn sm red" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div></div>`;
   el.querySelectorAll('[data-admin]').forEach((c) => c.onchange = async () => { await api(`/admin/users/${c.dataset.admin}/admin`, { method: 'PUT', body: { is_admin: c.checked } }); toast('Updated.', 'ok'); });
-  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (confirm('Delete this user and their team?')) { await api(`/admin/users/${b.dataset.del}`, { method: 'DELETE' }); admUsers(el); } });
+  el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (await ask('Delete this user?\n\nTheir fantasy team is removed too.')) { await api(`/admin/users/${b.dataset.del}`, { method: 'DELETE' }); admUsers(el); } });
 }
 
 /* ======================= Start ======================= */
