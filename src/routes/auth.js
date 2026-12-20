@@ -39,6 +39,42 @@ r.post('/login', wrap(async (req, res) => {
   res.json({ user: { id: u.id, email: u.email, name: u.name, is_admin: u.is_admin } });
 }));
 
+/* ---------- Sign in / sign up with Google (Gmail) ---------- */
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+let gClient = null;
+r.get('/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID || null }));
+
+r.post('/google', wrap(async (req, res) => {
+  if (!GOOGLE_CLIENT_ID) return res.status(400).json({ error: 'Google sign-in is not set up yet.' });
+  const { credential } = req.body || {};
+  if (!credential) return res.status(400).json({ error: 'Google sign-in failed. Try again.' });
+  if (!gClient) { const { OAuth2Client } = require('google-auth-library'); gClient = new OAuth2Client(GOOGLE_CLIENT_ID); }
+  let p;
+  try { p = (await gClient.verifyIdToken({ idToken: credential, audience: GOOGLE_CLIENT_ID })).getPayload(); }
+  catch { return res.status(401).json({ error: 'Google sign-in could not be verified. Try again.' }); }
+  if (!p || !p.email || !p.email_verified) return res.status(401).json({ error: 'Your Google email is not verified.' });
+  const email = p.email.toLowerCase();
+
+  // Existing account: linked Google ID first, then same email (one account per email)
+  let u = (await query('SELECT * FROM users WHERE google_sub=$1', [p.sub])).rows[0]
+       || (await query('SELECT * FROM users WHERE lower(email)=$1', [email])).rows[0];
+  let created = false;
+  if (u) {
+    if (!u.google_sub) await query('UPDATE users SET google_sub=$1 WHERE id=$2', [p.sub, u.id]);
+  } else {
+    const retired = await query('SELECT 1 FROM retired_emails WHERE email=$1', [email]);
+    if (retired.rowCount) return res.status(409).json({ error: 'This email has already been used for an account and cannot be registered again.' });
+    const first = (await query('SELECT COUNT(*)::int n FROM users')).rows[0].n === 0;
+    // No password yet: a random unusable hash. "Forgot password" lets them add one later.
+    const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+    u = (await query('INSERT INTO users (email, password_hash, name, is_admin, google_sub) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+      [email, hash, (p.name || email.split('@')[0]).slice(0, 80), first, p.sub])).rows[0];
+    created = true;
+  }
+  setSession(res, u);
+  res.json({ user: { id: u.id, email: u.email, name: u.name, is_admin: u.is_admin }, created });
+}));
+
 r.post('/logout', (req, res) => { clearSession(res); res.json({ ok: true }); });
 
 r.get('/me', (req, res) => res.json({ user: req.user || null }));

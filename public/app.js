@@ -192,6 +192,25 @@ function bindForm(id, fn) {
   });
 }
 
+/* Google (Gmail) sign-in button; works for log in and account creation */
+let GCFG = null, gsiLoading = null;
+async function googleButton(mode) {
+  const box = document.getElementById('gbox'); if (!box) return;
+  try { GCFG = GCFG || await api('/auth/config'); } catch { return; }
+  if (!GCFG.googleClientId) return;
+  gsiLoading = gsiLoading || new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+  try { await gsiLoading; } catch { return; }
+  google.accounts.id.initialize({ client_id: GCFG.googleClientId, callback: async ({ credential }) => {
+    try {
+      const r = await api('/auth/google', { method: 'POST', body: { credential } });
+      S.me = r.user; if (r.created) toast(`Welcome, ${S.me.name.split(' ')[0]}! Your account is ready.`, 'ok');
+      await refreshTeam(); renderChrome(); location.hash = S.team && S.team.entry ? '#/' : '#/create';
+    } catch (x) { toast(x.message, 'err'); }
+  } });
+  box.innerHTML = '<div class="or"><span>or</span></div><div id="gbtn"></div>';
+  google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'filled_black', size: 'large', shape: 'pill', width: Math.min(box.clientWidth || 320, 400), text: mode === 'signup' ? 'signup_with' : 'signin_with', logo_alignment: 'center' });
+}
+
 function pageLogin() {
   if (S.me) { location.hash = '#/'; return; }
   authShell('Welcome back', 'Log in to your account', `
@@ -201,8 +220,9 @@ function pageLogin() {
       <input name="password" type="password" placeholder="••••••••" required autocomplete="current-password">
       <div class="err"></div>
       <button class="btn block" type="submit">Log in</button>
-    </form>
+    </form><div id="gbox"></div>
     <p class="center small" style="margin-bottom:0">Don't have an account? <a href="#/register">Create one</a></p>`);
+  googleButton('signin');
   bindForm('f', async (d) => {
     S.me = (await api('/auth/login', { method: 'POST', body: d })).user;
     await refreshTeam();
@@ -220,8 +240,9 @@ function pageRegister() {
       <label>Password</label><input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters">
       <div class="err"></div>
       <button class="btn block" type="submit">Create account</button>
-    </form>
+    </form><div id="gbox"></div>
     <p class="center small" style="margin-bottom:0">Already have an account? <a href="#/login">Log in</a></p>`);
+  googleButton('signup');
   bindForm('f', async (d) => {
     S.me = (await api('/auth/register', { method: 'POST', body: d })).user;
     await refreshTeam();

@@ -81,3 +81,13 @@ src/routes/         auth, game (player-facing), admin APIs
 public/             index.html, app.js, styles.css
 scripts/seed.js     Clubs + sample players (+ optional season)
 ```
+
+## Sign in with Google (Gmail)
+
+1. In Google Cloud Console → APIs & Services → OAuth consent screen, set up an External app.
+2. Credentials → Create credentials → OAuth client ID → Web application.
+   Authorized JavaScript origins: `https://fantasy.maravvi.com` (add `http://localhost:3000` for local testing).
+3. Set the Railway variable `GOOGLE_CLIENT_ID` to the client ID (ends in `.apps.googleusercontent.com`).
+
+The Google button appears on the Log in and Create account pages once the variable is set.
+A Google sign-in with an email that already has an account logs into that account; a new email creates one.

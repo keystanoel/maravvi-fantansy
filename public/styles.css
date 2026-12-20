@@ -613,3 +613,6 @@ main { padding-bottom: 1.5rem; }
 .ls-bar span { width: 100%; background: var(--accent, #2fd17a); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .75; }
 .ls-bar span.best { opacity: 1; background: #f7b500; }
 .ls-bar small { font-size: .55rem; color: var(--muted); }
+#gbox .or { display: flex; align-items: center; gap: .7rem; color: var(--muted); font-size: .8rem; margin: 1rem 0 .8rem; }
+#gbox .or::before, #gbox .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+#gbtn { display: flex; justify-content: center; min-height: 44px; margin-bottom: .8rem; }
