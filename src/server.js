@@ -1,0 +1,34 @@
+const path = require('path');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const { migrate } = require('./db');
+const { loadUser } = require('./auth');
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+app.use(loadUser);
+
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api/admin', require('./routes/admin'));
+app.use('/api', require('./routes/game'));
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+
+// Error handler: rule errors become friendly 400s
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const status = err.status || (err.code === '23505' ? 409 : 500);
+  if (status >= 500) console.error(err);
+  const message = err.code === '23505' ? 'That already exists.' : status >= 500 ? 'Something went wrong. Please try again.' : err.message;
+  res.status(status).json({ error: message });
+});
+
+const PORT = process.env.PORT || 3000;
+migrate()
+  .then(() => app.listen(PORT, () => console.log(`Maravvi Fantasy running on port ${PORT}`)))
+  .catch((err) => { console.error('Database setup failed:', err); process.exit(1); });

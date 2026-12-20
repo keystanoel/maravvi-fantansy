@@ -1,0 +1,63 @@
+# Maravvi Fantasy — FDH Bank Premiership fantasy football
+
+A complete fantasy football game for the Malawi top flight: pick a 15-player squad, set your line-up and captain, make transfers, play chips, score points from real matches and compete in private leagues.
+
+**Stack:** Node.js + Express, PostgreSQL, plain HTML/CSS/JS (no build step). Works on phones (bottom nav, installable as a home-screen app).
+
+## Features
+
+**Players (managers)**
+- Sign up / log in / forgot password (reset link by email)
+- **Pick your squad** — 15 players, MK 100m budget, 2 GK / 5 DEF / 5 MID / 3 FWD, max 3 per club; filters, search, sort and *Auto pick*
+- **Pick Team** — pitch view, captain & vice-captain, substitutions with formation checks (1 GK, 3–5 DEF, 2–5 MID, 1–3 FWD), next-fixture under each player
+- **Transfers** — unlimited before your first deadline, then 1 free per gameweek (rolls over to max 5), −4 points per extra; sell price keeps half of any price rise
+- **Chips** — Wildcard, Bench Boost, Triple Captain (once each per season, one per gameweek)
+- **Points** — per-gameweek pitch view with automatic substitutions, captaincy, points breakdown per player, gameweek average/highest/rank; full gameweek and transfer history
+- **Leagues** — overall table, create private leagues with a join code (share via WhatsApp etc.), choose the starting gameweek, owner can remove teams
+- **Fixtures & results**, match details (scorers, assists, cards, bonus), **player stats** table, player profiles, rules & scoring page
+- Deadline countdown, dashboard with ranks and top players
+
+**Admin** (the first account to register becomes admin; more can be added in *Admin → Users*)
+- Generate a full home-and-away season in one click (one gameweek per round, deadlines before kick-off)
+- Manage clubs (names, colours), players (price, status, injury news) and CSV import
+- Edit gameweeks and fixtures
+- Enter results and player stats per match — points update live for every team
+- Recalculate / finalize gameweeks; manage users
+
+### Scoring
+Minutes 1 (<60) / 2 (60+), goal GK 10 · DEF 6 · MID 5 · FWD 4, assist 3, clean sheet GK/DEF 4 · MID 1, every 3 saves 1, penalty save 5, penalty miss −2, every 2 conceded (GK/DEF) −1, yellow −1, red −3, own goal −2, bonus 1–3. Change values in `src/rules.js`.
+
+## Run locally
+```bash
+npm install
+cp .env.example .env   # set DATABASE_URL to a local Postgres
+export $(grep -v '^#' .env | xargs)
+npm run seed           # 16 clubs + SAMPLE players
+npm start              # http://localhost:3000
+```
+Register — the first account is the admin. Go to **Admin → Overview → Generate season**.
+
+## Deploy on Railway
+1. Push this repo to GitHub.
+2. In Railway: **New project → Deploy from GitHub repo** → pick this repo.
+3. Add a **PostgreSQL** database to the project. In the app service's *Variables*, add  
+   `DATABASE_URL = ${{Postgres.DATABASE_URL}}`, `JWT_SECRET = <long random string>`, `NODE_ENV = production`, `APP_URL = https://your-domain`.
+4. Deploy. Tables are created automatically on start.
+5. Seed clubs: in the service shell run `npm run seed` (or add clubs by hand in Admin).
+6. Settings → Networking → add your custom domain (e.g. `fantasy.maravvi.com`) and point the DNS CNAME to Railway.
+
+## Before launch
+- The seeded players are **sample names** (news = "Sample player"). Delete them (or start with an empty players table) and import the real squads via *Admin → Players → Import CSV*: `club_short_name,name,position,price`.
+- Check the 16 clubs against the official SULOM list for the season.
+- Set SMTP variables so password-reset emails are sent.
+
+## Project layout
+```
+src/server.js       Express app
+src/schema.sql      Database tables (run on every start)
+src/rules.js        Squad/formation rules, scoring values
+src/game.js         Gameweeks, picks, auto-subs, points
+src/routes/         auth, game (player-facing), admin APIs
+public/             index.html, app.js, styles.css
+scripts/seed.js     Clubs + sample players (+ optional season)
+```

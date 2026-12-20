@@ -1,0 +1,3 @@
+{ "name": "Maravvi Fantasy", "short_name": "Maravvi Fantasy", "start_url": "/", "display": "standalone",
+  "background_color": "#ffffff", "theme_color": "#0059a6",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

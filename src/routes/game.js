@@ -1,0 +1,365 @@
+const express = require('express');
+const crypto = require('crypto');
+const { query, tx } = require('../db');
+const { requireUser } = require('../auth');
+const { RULES, RuleError, validateSquad, sellingPrice } = require('../rules');
+const G = require('../game');
+
+const r = express.Router();
+const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
+const round1 = (n) => Math.round(n * 10) / 10;
+
+/* ---------- Everything the app needs to start ---------- */
+r.get('/bootstrap', wrap(async (req, res) => {
+  const st = await G.gameweekState();
+  const clubs = (await query('SELECT * FROM clubs ORDER BY name')).rows;
+  const entryCount = (await query('SELECT COUNT(*)::int n FROM entries')).rows[0].n;
+  const players = (await query(`
+    SELECT p.*,
+      COALESCE((SELECT SUM(ps.points) FROM player_stats ps WHERE ps.player_id=p.id),0)::int AS total_points,
+      COALESCE((SELECT SUM(ps.goals) FROM player_stats ps WHERE ps.player_id=p.id),0)::int AS goals,
+      COALESCE((SELECT SUM(ps.assists) FROM player_stats ps WHERE ps.player_id=p.id),0)::int AS assists,
+      COALESCE((SELECT SUM(ps.minutes) FROM player_stats ps WHERE ps.player_id=p.id),0)::int AS minutes,
+      COALESCE((SELECT SUM(ps.bonus) FROM player_stats ps WHERE ps.player_id=p.id),0)::int AS bonus,
+      COALESCE((SELECT COUNT(*) FROM player_stats ps WHERE ps.player_id=p.id AND ps.minutes>=60 AND ps.goals_conceded=0),0)::int AS clean_sheets,
+      (SELECT COUNT(*) FROM squad_players sp WHERE sp.player_id=p.id)::int AS selected,
+      COALESCE((SELECT ROUND(AVG(x.pts)::numeric,1) FROM (
+          SELECT SUM(ps.points) pts FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id
+            JOIN gameweeks g ON g.id=f.gameweek_id
+           WHERE ps.player_id=p.id AND g.deadline <= NOW()
+           GROUP BY g.number ORDER BY g.number DESC LIMIT 3) x),0) AS form
+    FROM players p ORDER BY p.price DESC, p.name`)).rows;
+  players.forEach((p) => { p.selected_by = entryCount ? round1((p.selected / entryCount) * 100) : 0; });
+  const gwStats = (await query(`
+    SELECT gameweek_id, ROUND(AVG(points))::int avg, MAX(points)::int highest, COUNT(*)::int teams
+      FROM gw_entries GROUP BY gameweek_id`)).rows;
+  const byGw = Object.fromEntries(gwStats.map((s) => [s.gameweek_id, s]));
+  const gameweeks = st.all.map((g) => ({ ...g, ...(byGw[g.id] || { avg: null, highest: null, teams: 0 }) }));
+  res.json({
+    rules: RULES,
+    clubs,
+    players,
+    gameweeks,
+    current: st.current ? st.current.number : null,
+    next: st.next ? st.next.number : null,
+    totalTeams: entryCount,
+    serverTime: new Date().toISOString(),
+  });
+}));
+
+/* ---------- My team ---------- */
+r.get('/my-team', requireUser, wrap(async (req, res) => {
+  const data = await tx(async (db) => {
+    const entry = (await db.query('SELECT * FROM entries WHERE user_id=$1', [req.user.id])).rows[0];
+    if (!entry) return { entry: null };
+    const { next, current } = await G.gameweekState(db);
+    let picks = [];
+    let ge = null;
+    if (next) {
+      entry.free_transfers = await G.syncFreeTransfers(db, req.user.id, next.number);
+      if (current && current.number >= entry.first_gw) await G.ensurePicks(db, req.user.id, current);
+      await G.ensurePicks(db, req.user.id, next);
+      picks = (await db.query('SELECT player_id, slot, is_captain, is_vice FROM picks WHERE user_id=$1 AND gameweek_id=$2 ORDER BY slot',
+        [req.user.id, next.id])).rows;
+      ge = (await db.query('SELECT * FROM gw_entries WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id])).rows[0] || null;
+    }
+    const squad = (await db.query(
+      `SELECT sp.player_id, sp.purchase_price, p.price FROM squad_players sp JOIN players p ON p.id=sp.player_id WHERE sp.user_id=$1`,
+      [req.user.id])).rows.map((s) => ({ ...s, selling_price: sellingPrice(s.purchase_price, s.price) }));
+    const value = round1(squad.reduce((t, s) => t + s.selling_price, 0));
+    const rank = (await db.query('SELECT COUNT(*)::int + 1 AS r FROM entries WHERE total_points > $1', [entry.total_points])).rows[0].r;
+    return {
+      entry: { ...entry, overall_rank: rank, team_value: value, unlimited_transfers: next ? next.number === entry.first_gw : false },
+      squad, picks,
+      next: next ? { number: next.number, deadline: next.deadline } : null,
+      gw: ge ? { transfers_made: ge.transfers_made, transfer_cost: ge.transfer_cost, chip: ge.chip } : { transfers_made: 0, transfer_cost: 0, chip: null },
+    };
+  });
+  res.json(data);
+}));
+
+r.post('/my-team', requireUser, wrap(async (req, res) => {
+  const { team_name, player_ids } = req.body || {};
+  if (!team_name || !team_name.trim()) throw new RuleError('Give your team a name.');
+  if (team_name.trim().length > 30) throw new RuleError('Team name must be 30 characters or fewer.');
+  await tx(async (db) => {
+    const next = await G.requireNextGw(db);
+    const exists = await db.query('SELECT 1 FROM entries WHERE user_id=$1', [req.user.id]);
+    if (exists.rowCount) throw new RuleError('You already have a team.');
+    const players = (await db.query('SELECT id, position, club_id, price FROM players WHERE id = ANY($1)', [player_ids || []])).rows;
+    if (players.length !== (player_ids || []).length) throw new RuleError('Some players were not found.');
+    const cost = validateSquad(players);
+    await db.query(
+      `INSERT INTO entries (user_id, team_name, bank, free_transfers, ft_gw, first_gw) VALUES ($1,$2,$3,0,$4,$4)`,
+      [req.user.id, team_name.trim(), round1(RULES.budget - cost), next.number]);
+    for (const p of players) {
+      await db.query('INSERT INTO squad_players (user_id, player_id, purchase_price) VALUES ($1,$2,$3)', [req.user.id, p.id, p.price]);
+    }
+    await G.writeLineup(db, req.user.id, next.id, G.defaultLineup(players));
+  });
+  res.json({ ok: true });
+}));
+
+r.put('/my-team/name', requireUser, wrap(async (req, res) => {
+  const name = (req.body.team_name || '').trim();
+  if (!name || name.length > 30) throw new RuleError('Team name must be 1–30 characters.');
+  await query('UPDATE entries SET team_name=$1 WHERE user_id=$2', [name, req.user.id]);
+  res.json({ ok: true });
+}));
+
+r.post('/my-team/lineup', requireUser, wrap(async (req, res) => {
+  res.json(await G.saveLineup(req.user.id, req.body || {}));
+}));
+
+/* ---------- Transfers ---------- */
+r.post('/my-team/transfers', requireUser, wrap(async (req, res) => {
+  const out = (req.body.out || []).map(Number);
+  const inn = (req.body.in || []).map(Number);
+  if (!out.length || out.length !== inn.length) throw new RuleError('Pick the same number of players in and out.');
+  const result = await tx(async (db) => {
+    const next = await G.requireNextGw(db);
+    const entry = (await db.query('SELECT * FROM entries WHERE user_id=$1 FOR UPDATE', [req.user.id])).rows[0];
+    if (!entry) throw new RuleError('Create your team first.');
+    let ft = await G.syncFreeTransfers(db, req.user.id, next.number);
+    const { current } = await G.gameweekState(db);
+    if (current && current.number >= entry.first_gw) await G.ensurePicks(db, req.user.id, current);
+    await G.ensurePicks(db, req.user.id, next);
+
+    const squad = (await db.query(
+      `SELECT sp.player_id, sp.purchase_price, p.id, p.position, p.club_id, p.price
+         FROM squad_players sp JOIN players p ON p.id=sp.player_id WHERE sp.user_id=$1`, [req.user.id])).rows;
+    const squadIds = new Set(squad.map((s) => s.id));
+    if (!out.every((id) => squadIds.has(id))) throw new RuleError('You can only transfer out players in your squad.');
+    if (inn.some((id) => squadIds.has(id) && !out.includes(id))) throw new RuleError('That player is already in your squad.');
+    const incoming = (await db.query('SELECT id, position, club_id, price, status FROM players WHERE id = ANY($1)', [inn])).rows;
+    if (incoming.length !== inn.length) throw new RuleError('Some players were not found.');
+
+    const outRows = squad.filter((s) => out.includes(s.id));
+    const sellTotal = outRows.reduce((t, s) => t + sellingPrice(s.purchase_price, s.price), 0);
+    const buyTotal = incoming.reduce((t, p) => t + Number(p.price), 0);
+    const newBank = round1(Number(entry.bank) + sellTotal - buyTotal);
+    if (newBank < 0) throw new RuleError(`Not enough money: you'd be MK ${Math.abs(newBank).toFixed(1)}m short.`);
+    const newSquad = squad.filter((s) => !out.includes(s.id)).concat(incoming);
+    validateSquad(newSquad, Infinity);
+
+    // Cost of these transfers
+    const ge = (await db.query('SELECT * FROM gw_entries WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id])).rows[0];
+    const free = next.number === entry.first_gw || (ge && ge.chip === 'wildcard');
+    let cost = 0;
+    if (!free) for (let i = 0; i < out.length; i++) { if (ft > 0) ft--; else cost += RULES.transferCost; }
+
+    // Swap players in the squad and the line-up (incoming player takes the outgoing player's slot)
+    const picks = (await db.query('SELECT * FROM picks WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id])).rows;
+    const pool = [...incoming];
+    for (const o of outRows) {
+      const idx = pool.findIndex((p) => p.position === o.position);
+      const p = pool.splice(idx, 1)[0];
+      await db.query('DELETE FROM squad_players WHERE user_id=$1 AND player_id=$2', [req.user.id, o.id]);
+      await db.query('INSERT INTO squad_players (user_id, player_id, purchase_price) VALUES ($1,$2,$3)', [req.user.id, p.id, p.price]);
+      const pk = picks.find((x) => x.player_id === o.id);
+      if (pk) await db.query('UPDATE picks SET player_id=$1 WHERE user_id=$2 AND gameweek_id=$3 AND player_id=$4', [p.id, req.user.id, next.id, o.id]);
+      await db.query(
+        'INSERT INTO transfers (user_id, gameweek_id, player_in, player_out, price_in, price_out) VALUES ($1,$2,$3,$4,$5,$6)',
+        [req.user.id, next.id, p.id, o.id, p.price, sellingPrice(o.purchase_price, o.price)]);
+    }
+    await db.query('UPDATE entries SET bank=$1, free_transfers=$2 WHERE user_id=$3', [newBank, ft, req.user.id]);
+    await db.query(
+      `INSERT INTO gw_entries (user_id, gameweek_id, transfers_made, transfer_cost) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (user_id, gameweek_id) DO UPDATE
+         SET transfers_made = gw_entries.transfers_made + EXCLUDED.transfers_made,
+             transfer_cost  = gw_entries.transfer_cost + EXCLUDED.transfer_cost`,
+      [req.user.id, next.id, out.length, cost]);
+    return { ok: true, cost, bank: newBank, free_transfers: ft };
+  });
+  res.json(result);
+}));
+
+r.get('/my-team/transfers', requireUser, wrap(async (req, res) => {
+  const { rows } = await query(
+    `SELECT t.*, g.number AS gw, pi.name AS in_name, po.name AS out_name
+       FROM transfers t JOIN gameweeks g ON g.id=t.gameweek_id
+       JOIN players pi ON pi.id=t.player_in JOIN players po ON po.id=t.player_out
+      WHERE t.user_id=$1 ORDER BY t.created_at DESC`, [req.user.id]);
+  res.json(rows);
+}));
+
+/* ---------- Chips ---------- */
+const CHIP_FLAG = { wildcard: 'wildcard_used', bench_boost: 'bench_boost_used', triple_captain: 'triple_captain_used' };
+
+r.post('/my-team/chip', requireUser, wrap(async (req, res) => {
+  const { chip, action } = req.body || {};
+  if (!CHIP_FLAG[chip]) throw new RuleError('Unknown chip.');
+  await tx(async (db) => {
+    const next = await G.requireNextGw(db);
+    const entry = (await db.query('SELECT * FROM entries WHERE user_id=$1 FOR UPDATE', [req.user.id])).rows[0];
+    if (!entry) throw new RuleError('Create your team first.');
+    await db.query('INSERT INTO gw_entries (user_id, gameweek_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.user.id, next.id]);
+    const ge = (await db.query('SELECT * FROM gw_entries WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id])).rows[0];
+    if (action === 'cancel') {
+      if (ge.chip !== chip) throw new RuleError('That chip is not active this gameweek.');
+      if (chip === 'wildcard') throw new RuleError('A wildcard cannot be cancelled once played.');
+      await db.query('UPDATE gw_entries SET chip=NULL WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id]);
+      await db.query(`UPDATE entries SET ${CHIP_FLAG[chip]}=FALSE WHERE user_id=$1`, [req.user.id]);
+      return;
+    }
+    if (entry[CHIP_FLAG[chip]]) throw new RuleError('You have already used this chip this season.');
+    if (ge.chip) throw new RuleError('Only one chip can be played per gameweek.');
+    if (chip === 'wildcard' && next.number === entry.first_gw) throw new RuleError('Transfers are already unlimited before your first deadline.');
+    await db.query('UPDATE gw_entries SET chip=$1 WHERE user_id=$2 AND gameweek_id=$3', [chip, req.user.id, next.id]);
+    if (chip === 'wildcard') await db.query('UPDATE gw_entries SET transfer_cost=0 WHERE user_id=$1 AND gameweek_id=$2', [req.user.id, next.id]);
+    await db.query(`UPDATE entries SET ${CHIP_FLAG[chip]}=TRUE WHERE user_id=$1`, [req.user.id]);
+  });
+  res.json({ ok: true });
+}));
+
+/* ---------- Points & history ---------- */
+r.get('/entry/:userId', requireUser, wrap(async (req, res) => {
+  const uid = Number(req.params.userId);
+  const entry = (await query(
+    `SELECT e.user_id, e.team_name, e.total_points, e.first_gw, e.bank, u.name AS manager
+       FROM entries e JOIN users u ON u.id=e.user_id WHERE e.user_id=$1`, [uid])).rows[0];
+  if (!entry) return res.status(404).json({ error: 'Team not found.' });
+  entry.overall_rank = (await query('SELECT COUNT(*)::int + 1 r FROM entries WHERE total_points > $1', [entry.total_points])).rows[0].r;
+  const history = (await query(
+    `SELECT g.number, g.name, ge.points, ge.bench_points, ge.rank, ge.transfers_made, ge.transfer_cost, ge.chip
+       FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+      WHERE ge.user_id=$1 AND g.deadline <= NOW() ORDER BY g.number`, [uid])).rows;
+  let running = 0;
+  history.forEach((h) => { running += h.points; h.total = running; });
+  if (uid !== req.user.id) delete entry.bank;
+  res.json({ entry, history });
+}));
+
+r.get('/points/:userId/:gw', requireUser, wrap(async (req, res) => {
+  const uid = Number(req.params.userId);
+  const gw = (await query('SELECT * FROM gameweeks WHERE number=$1', [Number(req.params.gw)])).rows[0];
+  if (!gw) return res.status(404).json({ error: 'Gameweek not found.' });
+  const started = new Date(gw.deadline) <= new Date();
+  if (!started && uid !== req.user.id) return res.status(403).json({ error: 'Teams are hidden until the deadline.' });
+  const result = await tx(async (db) => {
+    const entry = (await db.query('SELECT first_gw FROM entries WHERE user_id=$1', [uid])).rows[0];
+    if (!entry || entry.first_gw > gw.number) return null;
+    await G.ensurePicks(db, uid, gw);
+    return G.teamGameweek(db, uid, gw);
+  });
+  if (!result) return res.status(404).json({ error: 'No team for this gameweek.' });
+  const fixtures = (await query('SELECT * FROM fixtures WHERE gameweek_id=$1', [gw.id])).rows;
+  res.json({ gameweek: gw, ...result, fixtures });
+}));
+
+/* ---------- Fixtures & players ---------- */
+r.get('/fixtures', wrap(async (req, res) => {
+  const { rows } = await query(
+    `SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id ORDER BY f.kickoff, f.id`);
+  res.json(rows);
+}));
+
+r.get('/fixtures/:id', wrap(async (req, res) => {
+  const f = (await query('SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id WHERE f.id=$1', [req.params.id])).rows[0];
+  if (!f) return res.status(404).json({ error: 'Fixture not found.' });
+  const stats = (await query(
+    `SELECT ps.*, p.name, p.position, p.club_id FROM player_stats ps JOIN players p ON p.id=ps.player_id
+      WHERE ps.fixture_id=$1 ORDER BY ps.points DESC`, [f.id])).rows;
+  res.json({ fixture: f, stats });
+}));
+
+r.get('/players/:id', wrap(async (req, res) => {
+  const p = (await query('SELECT * FROM players WHERE id=$1', [req.params.id])).rows[0];
+  if (!p) return res.status(404).json({ error: 'Player not found.' });
+  const history = (await query(
+    `SELECT ps.*, f.home_club_id, f.away_club_id, f.home_score, f.away_score, f.kickoff, g.number AS gw
+       FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id JOIN gameweeks g ON g.id=f.gameweek_id
+      WHERE ps.player_id=$1 ORDER BY g.number`, [p.id])).rows;
+  const upcoming = (await query(
+    `SELECT f.*, g.number AS gw FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id
+      WHERE (f.home_club_id=$1 OR f.away_club_id=$1) AND NOT f.finished ORDER BY f.kickoff LIMIT 5`, [p.club_id])).rows;
+  res.json({ player: p, history, upcoming });
+}));
+
+/* ---------- Leagues ---------- */
+async function standings(leagueId, startGw, page = 1) {
+  const limit = 50;
+  const offset = (page - 1) * limit;
+  const filter = leagueId ? 'JOIN league_members lm ON lm.user_id=e.user_id AND lm.league_id=$3' : '';
+  const params = [startGw, limit];
+  if (leagueId) params.push(leagueId);
+  const { rows } = await query(`
+    WITH cur AS (SELECT id FROM gameweeks WHERE deadline <= NOW() ORDER BY number DESC LIMIT 1)
+    SELECT e.user_id, e.team_name, u.name AS manager,
+      COALESCE((SELECT SUM(ge.points) FROM gw_entries ge JOIN gameweeks g ON g.id=ge.gameweek_id
+                 WHERE ge.user_id=e.user_id AND g.number >= $1 AND g.deadline <= NOW()),0)::int AS total,
+      COALESCE((SELECT ge.points FROM gw_entries ge WHERE ge.user_id=e.user_id AND ge.gameweek_id=(SELECT id FROM cur)),0)::int AS gw_points
+    FROM entries e JOIN users u ON u.id=e.user_id ${filter}
+    ORDER BY total DESC, gw_points DESC, e.created_at
+    LIMIT $2 OFFSET ${offset}`, params);
+  rows.forEach((r, i) => { r.rank = offset + i + 1; });
+  return rows;
+}
+
+r.get('/leagues', requireUser, wrap(async (req, res) => {
+  const mine = (await query(
+    `SELECT l.*, (SELECT COUNT(*)::int FROM league_members m WHERE m.league_id=l.id) members
+       FROM leagues l JOIN league_members lm ON lm.league_id=l.id WHERE lm.user_id=$1 ORDER BY l.created_at`, [req.user.id])).rows;
+  for (const l of mine) {
+    const all = await standings(l.id, l.start_gw, 1);
+    const me = all.find((x) => x.user_id === req.user.id);
+    l.my_rank = me ? me.rank : null;
+    if (l.owner_id !== req.user.id) delete l.code;
+  }
+  res.json(mine);
+}));
+
+r.post('/leagues', requireUser, wrap(async (req, res) => {
+  const name = (req.body.name || '').trim();
+  if (!name || name.length > 40) throw new RuleError('League name must be 1–40 characters.');
+  const st = await G.gameweekState();
+  const start = Number(req.body.start_gw) || (st.next ? st.next.number : 1);
+  const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const l = (await query('INSERT INTO leagues (name, code, owner_id, start_gw) VALUES ($1,$2,$3,$4) RETURNING *',
+    [name, code, req.user.id, start])).rows[0];
+  await query('INSERT INTO league_members (league_id, user_id) VALUES ($1,$2)', [l.id, req.user.id]);
+  res.json(l);
+}));
+
+r.post('/leagues/join', requireUser, wrap(async (req, res) => {
+  const code = (req.body.code || '').trim().toUpperCase();
+  const l = (await query('SELECT * FROM leagues WHERE code=$1', [code])).rows[0];
+  if (!l) throw new RuleError('No league has that code.');
+  const hasTeam = await query('SELECT 1 FROM entries WHERE user_id=$1', [req.user.id]);
+  if (!hasTeam.rowCount) throw new RuleError('Create your team before joining a league.');
+  await query('INSERT INTO league_members (league_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [l.id, req.user.id]);
+  res.json({ ok: true, league: { id: l.id, name: l.name } });
+}));
+
+r.get('/leagues/overall', wrap(async (req, res) => {
+  res.json({ league: { id: 'overall', name: 'Overall', start_gw: 1 }, standings: await standings(null, 1, Number(req.query.page) || 1) });
+}));
+
+r.get('/leagues/:id', requireUser, wrap(async (req, res) => {
+  const l = (await query('SELECT * FROM leagues WHERE id=$1', [Number(req.params.id)])).rows[0];
+  if (!l) return res.status(404).json({ error: 'League not found.' });
+  const member = await query('SELECT 1 FROM league_members WHERE league_id=$1 AND user_id=$2', [l.id, req.user.id]);
+  if (!member.rowCount && !req.user.is_admin) return res.status(403).json({ error: 'Join this league to see it.' });
+  if (l.owner_id !== req.user.id) delete l.code;
+  res.json({ league: l, standings: await standings(l.id, l.start_gw, Number(req.query.page) || 1) });
+}));
+
+r.post('/leagues/:id/leave', requireUser, wrap(async (req, res) => {
+  await query('DELETE FROM league_members WHERE league_id=$1 AND user_id=$2', [Number(req.params.id), req.user.id]);
+  res.json({ ok: true });
+}));
+
+r.delete('/leagues/:id', requireUser, wrap(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM leagues WHERE id=$1 AND owner_id=$2', [Number(req.params.id), req.user.id]);
+  if (!rowCount) return res.status(403).json({ error: 'Only the league owner can delete it.' });
+  res.json({ ok: true });
+}));
+
+r.delete('/leagues/:id/members/:userId', requireUser, wrap(async (req, res) => {
+  const l = (await query('SELECT * FROM leagues WHERE id=$1', [Number(req.params.id)])).rows[0];
+  if (!l || l.owner_id !== req.user.id) return res.status(403).json({ error: 'Only the league owner can remove teams.' });
+  await query('DELETE FROM league_members WHERE league_id=$1 AND user_id=$2 AND user_id<>$3', [l.id, Number(req.params.userId), l.owner_id]);
+  res.json({ ok: true });
+}));
+
+module.exports = r;

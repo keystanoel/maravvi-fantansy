@@ -1,0 +1,151 @@
+-- Maravvi Fantasy schema (safe to run on every start)
+
+CREATE TABLE IF NOT EXISTS users (
+  id            SERIAL PRIMARY KEY,
+  email         TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  phone         TEXT,
+  is_admin      BOOLEAN NOT NULL DEFAULT FALSE,
+  reset_token   TEXT,
+  reset_expires TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS clubs (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT UNIQUE NOT NULL,
+  short_name TEXT UNIQUE NOT NULL,
+  color      TEXT NOT NULL DEFAULT '#0059a6',
+  color2     TEXT NOT NULL DEFAULT '#ffffff'
+);
+
+CREATE TABLE IF NOT EXISTS players (
+  id        SERIAL PRIMARY KEY,
+  club_id   INT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  name      TEXT NOT NULL,
+  position  TEXT NOT NULL CHECK (position IN ('GK','DEF','MID','FWD')),
+  price     NUMERIC(4,1) NOT NULL CHECK (price > 0),
+  status    TEXT NOT NULL DEFAULT 'a' CHECK (status IN ('a','d','i','s','u')), -- available, doubtful, injured, suspended, unavailable
+  news      TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS gameweeks (
+  id          SERIAL PRIMARY KEY,
+  number      INT UNIQUE NOT NULL,
+  name        TEXT NOT NULL,
+  deadline    TIMESTAMPTZ NOT NULL,
+  is_finished BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS fixtures (
+  id           SERIAL PRIMARY KEY,
+  gameweek_id  INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  home_club_id INT NOT NULL REFERENCES clubs(id),
+  away_club_id INT NOT NULL REFERENCES clubs(id),
+  kickoff      TIMESTAMPTZ NOT NULL,
+  venue        TEXT,
+  home_score   INT,
+  away_score   INT,
+  started      BOOLEAN NOT NULL DEFAULT FALSE,
+  finished     BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS player_stats (
+  id             SERIAL PRIMARY KEY,
+  player_id      INT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  fixture_id     INT NOT NULL REFERENCES fixtures(id) ON DELETE CASCADE,
+  minutes        INT NOT NULL DEFAULT 0,
+  goals          INT NOT NULL DEFAULT 0,
+  assists        INT NOT NULL DEFAULT 0,
+  goals_conceded INT NOT NULL DEFAULT 0,
+  saves          INT NOT NULL DEFAULT 0,
+  pens_saved     INT NOT NULL DEFAULT 0,
+  pens_missed    INT NOT NULL DEFAULT 0,
+  yellow         INT NOT NULL DEFAULT 0,
+  red            INT NOT NULL DEFAULT 0,
+  own_goals      INT NOT NULL DEFAULT 0,
+  bonus          INT NOT NULL DEFAULT 0,
+  points         INT NOT NULL DEFAULT 0,
+  UNIQUE (player_id, fixture_id)
+);
+
+-- A user's fantasy team
+CREATE TABLE IF NOT EXISTS entries (
+  user_id        INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  team_name      TEXT NOT NULL,
+  bank           NUMERIC(5,1) NOT NULL DEFAULT 0,
+  free_transfers INT NOT NULL DEFAULT 0,
+  ft_gw          INT NOT NULL,            -- gameweek number free_transfers applies to
+  first_gw       INT NOT NULL,            -- gameweek number the team started in
+  total_points   INT NOT NULL DEFAULT 0,
+  wildcard_used  BOOLEAN NOT NULL DEFAULT FALSE,
+  bench_boost_used BOOLEAN NOT NULL DEFAULT FALSE,
+  triple_captain_used BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Current 15-man squad
+CREATE TABLE IF NOT EXISTS squad_players (
+  user_id        INT NOT NULL REFERENCES entries(user_id) ON DELETE CASCADE,
+  player_id      INT NOT NULL REFERENCES players(id),
+  purchase_price NUMERIC(4,1) NOT NULL,
+  PRIMARY KEY (user_id, player_id)
+);
+
+-- Line-up for a gameweek (slot 1-11 starting, 12-15 bench in order)
+CREATE TABLE IF NOT EXISTS picks (
+  user_id     INT NOT NULL REFERENCES entries(user_id) ON DELETE CASCADE,
+  gameweek_id INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  player_id   INT NOT NULL REFERENCES players(id),
+  slot        INT NOT NULL CHECK (slot BETWEEN 1 AND 15),
+  is_captain  BOOLEAN NOT NULL DEFAULT FALSE,
+  is_vice     BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (user_id, gameweek_id, player_id)
+);
+
+-- Per-gameweek result for each team
+CREATE TABLE IF NOT EXISTS gw_entries (
+  user_id        INT NOT NULL REFERENCES entries(user_id) ON DELETE CASCADE,
+  gameweek_id    INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  transfers_made INT NOT NULL DEFAULT 0,
+  transfer_cost  INT NOT NULL DEFAULT 0,
+  chip           TEXT CHECK (chip IN ('wildcard','bench_boost','triple_captain')),
+  points         INT NOT NULL DEFAULT 0,   -- after transfer cost
+  bench_points   INT NOT NULL DEFAULT 0,
+  rank           INT,
+  PRIMARY KEY (user_id, gameweek_id)
+);
+
+CREATE TABLE IF NOT EXISTS transfers (
+  id          SERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES entries(user_id) ON DELETE CASCADE,
+  gameweek_id INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  player_in   INT NOT NULL REFERENCES players(id),
+  player_out  INT NOT NULL REFERENCES players(id),
+  price_in    NUMERIC(4,1) NOT NULL,
+  price_out   NUMERIC(4,1) NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS leagues (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  code       TEXT UNIQUE NOT NULL,
+  owner_id   INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  start_gw   INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS league_members (
+  league_id INT NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
+  user_id   INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (league_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stats_fixture ON player_stats(fixture_id);
+CREATE INDEX IF NOT EXISTS idx_fixtures_gw ON fixtures(gameweek_id);
+CREATE INDEX IF NOT EXISTS idx_picks_gw ON picks(gameweek_id);
+CREATE INDEX IF NOT EXISTS idx_players_club ON players(club_id);
