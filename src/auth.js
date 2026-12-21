@@ -9,38 +9,45 @@ const COOKIE = 'mf_session';
 const ADMIN_COOKIE = 'mf_admin';          // separate admin session, only from the admin login
 const ADMIN_HOURS = Number(process.env.ADMIN_SESSION_HOURS || 12);
 
-function setSession(res, user) {
-  const token = jwt.sign({ uid: user.id }, SECRET, { expiresIn: '30d' });
-  res.cookie(COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 30 * 24 * 3600 * 1000,
-  });
-}
+// Sessions end after IDLE_MINUTES without activity. The app sends "X-Active: 1" only while the person
+// is actually using it, so background refreshes (live scores, version checks) don't keep a session alive.
+const IDLE_MIN = Number(process.env.IDLE_MINUTES || 10);
+const IDLE_MS = IDLE_MIN * 60000;
+const SLIDE_MS = Math.min(30000, IDLE_MS / 4);
+const secure = process.env.NODE_ENV === 'production';
 
-function setAdminSession(res, user) {
-  const token = jwt.sign({ uid: user.id, adm: true }, SECRET, { expiresIn: `${ADMIN_HOURS}h` });
-  res.cookie(ADMIN_COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: ADMIN_HOURS * 3600 * 1000 });
+function issue(res, name, payload, maxHours, sameSite) {
+  const token = jwt.sign({ ...payload, la: Date.now() }, SECRET, { expiresIn: `${maxHours}h` });
+  res.cookie(name, token, { httpOnly: true, sameSite, secure, maxAge: maxHours * 3600 * 1000 });
 }
+function setSession(res, user) { issue(res, COOKIE, { uid: user.id }, 30 * 24, 'lax'); }
+function setAdminSession(res, user) { issue(res, ADMIN_COOKIE, { uid: user.id, adm: true }, ADMIN_HOURS, 'strict'); }
 function clearAdminSession(res) { res.clearCookie(ADMIN_COOKIE); }
-
 function clearSession(res) { res.clearCookie(COOKIE); res.clearCookie(ADMIN_COOKIE); }
 
-async function loadUser(req, _res, next) {
-  const token = req.cookies[COOKIE];
-  if (token) {
-    try {
-      const { uid } = jwt.verify(token, SECRET);
-      const { rows } = await query('SELECT id, email, name, phone, is_admin FROM users WHERE id=$1', [uid]);
-      req.user = rows[0] || null;
-    } catch { req.user = null; }
+// Returns the token payload if valid and not idle for too long
+function readToken(raw) {
+  if (!raw) return null;
+  try { const t = jwt.verify(raw, SECRET); return t.la && Date.now() - t.la <= IDLE_MS ? t : 'idle'; } catch { return null; }
+}
+
+async function loadUser(req, res, next) {
+  req.user = null; req.adminSession = false; req.sessionEnded = false;
+  const active = req.get('X-Active') === '1';
+  const t = readToken(req.cookies[COOKIE]);
+  if (t === 'idle') { clearSession(res); req.sessionEnded = true; return next(); }
+  if (t) {
+    const { rows } = await query('SELECT id, email, name, phone, is_admin FROM users WHERE id=$1', [t.uid]);
+    req.user = rows[0] || null;
+    // Slide the session forward on real activity (at most every 30s)
+    if (req.user && active && Date.now() - t.la > SLIDE_MS) setSession(res, req.user);
   }
-  // Admin session: valid admin token for the same account that is still an admin
-  req.adminSession = false;
-  const at = req.cookies[ADMIN_COOKIE];
-  if (at && req.user && req.user.is_admin) {
-    try { const t = jwt.verify(at, SECRET); req.adminSession = !!(t.adm && t.uid === req.user.id); } catch { /* expired */ }
+  // Admin session: valid, not idle, same account, still an admin
+  const a = readToken(req.cookies[ADMIN_COOKIE]);
+  if (a === 'idle') clearAdminSession(res);
+  else if (a && req.user && req.user.is_admin && a.adm && a.uid === req.user.id) {
+    req.adminSession = true;
+    if (active && Date.now() - a.la > SLIDE_MS) setAdminSession(res, req.user);
   }
   next();
 }
@@ -57,4 +64,4 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-module.exports = { setSession, setAdminSession, clearAdminSession, clearSession, loadUser, requireUser, requireAdmin };
+module.exports = { IDLE_MIN, setSession, setAdminSession, clearAdminSession, clearSession, loadUser, requireUser, requireAdmin };

@@ -17,10 +17,22 @@ const toLocalInput = (iso) => (iso ? new Date(new Date(iso).getTime() + 2 * 3600
 const fromLocalInput = (v) => (v ? new Date(`${v}:00+02:00`).toISOString() : null);
 const gwByNum = (n) => S.boot.gameweeks.find((g) => g.number === n);
 
+/* Inactivity: sessions end after IDLE minutes without the person using the app */
+let IDLE_MIN = 10;
+let lastActive = Date.now();
+const isActive = () => Date.now() - lastActive < 60000; // touched the app in the last minute
+let lastPing = Date.now();
+['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'].forEach((ev) => addEventListener(ev, () => {
+  lastActive = Date.now();
+  // Keep the server session in step with real activity, at most once a minute
+  if (S.me && lastActive - lastPing > 60000) { lastPing = lastActive; fetch('/api/auth/me', { credentials: 'same-origin', headers: { 'X-Active': '1' } }).catch(() => {}); }
+}, { passive: true, capture: true }));
+
 async function api(path, { method = 'GET', body } = {}) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (isActive()) headers['X-Active'] = '1';
   const res = await fetch(`/api${path}`, {
-    method, credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    method, credentials: 'same-origin', headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = null;
@@ -64,14 +76,14 @@ function ask(message, { ok, cancel = 'Cancel', danger, typeToConfirm } = {}) {
     const m = modal(`<div class="dialog-icon ${isDanger ? 'danger' : ''}">${isDanger ? '!' : '?'}</div>
       <h2 class="center">${esc(title)}</h2>${rest.map((r) => `<p class="center muted">${esc(r)}</p>`).join('')}
       ${typeToConfirm ? `<label class="center">Type <b>${esc(typeToConfirm)}</b> to confirm</label><input id="askType" autocomplete="off" class="center">` : ''}
-      <div class="dialog-btns"><button class="btn ghost" data-no>${esc(cancel)}</button><button class="btn ${isDanger ? 'red' : 'white'}" data-yes ${typeToConfirm ? 'disabled' : ''}>${esc(okLabel)}</button></div>`);
+      <div class="dialog-btns">${cancel === false ? '' : `<button class="btn ghost" data-no>${esc(cancel)}</button>`}<button class="btn ${isDanger ? 'red' : 'white'}" data-yes ${typeToConfirm ? 'disabled' : ''}>${esc(okLabel)}</button></div>`);
     m.el.parentElement.classList.add('dialog-bg');
     m.el.classList.add('dialog');
     let done = false;
     const finish = (v) => { if (done) return; done = true; m.close(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = (e) => { if (e.key === 'Escape') finish(false); if (e.key === 'Enter' && !m.el.querySelector('[data-yes]').disabled) finish(true); };
     document.addEventListener('keydown', onKey);
-    m.el.querySelector('[data-no]').onclick = () => finish(false);
+    { const no = m.el.querySelector('[data-no]'); if (no) no.onclick = () => finish(false); }
     m.el.querySelector('[data-yes]').onclick = () => finish(true);
     m.el.parentElement.addEventListener('click', (e) => { if (e.target === m.el.parentElement) finish(false); });
     const ti = m.el.querySelector('#askType');
@@ -2333,7 +2345,8 @@ async function admLeagues(el) {
 (async function start() {
   try {
     const [me] = await Promise.all([api('/auth/me'), refreshBoot()]);
-    S.me = me.user; S.adminSession = !!me.adminSession;
+    S.me = me.user; S.adminSession = !!me.adminSession; IDLE_MIN = me.idleMinutes || IDLE_MIN;
+    if (me.sessionEnded) setTimeout(() => toast(`You were signed out after ${IDLE_MIN} minutes of inactivity.`, 'err'), 300);
     if (S.me) await refreshTeam();
   } catch (e) { $app.innerHTML = `<div class="card empty-state"><h2>Can't reach the server</h2><p>${esc(e.message)}</p></div>`; return; }
   render();
@@ -2344,6 +2357,17 @@ async function admLeagues(el) {
     try { const { version } = await api('/version'); if (myVersion && version && version !== myVersion) stale = true; } catch { /* offline */ }
   };
   setInterval(checkVersion, 120000);
+  // Sign out after IDLE_MIN minutes of inactivity (checked every 15s and when the tab comes back)
+  const idleCheck = async () => {
+    if (!S.me || Date.now() - lastActive < IDLE_MIN * 60000) return;
+    try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch { /* offline */ }
+    S.me = null; S.team = null; S.adminSession = false;
+    document.querySelectorAll('.modal-bg').forEach((m) => m.remove());
+    location.hash = '#/login'; render();
+    ask(`You were signed out after ${IDLE_MIN} minutes of inactivity.\n\nLog in again to continue.`, { ok: 'OK', cancel: false, danger: false });
+  };
+  setInterval(idleCheck, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') idleCheck(); });
   document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { await checkVersion(); if (stale && !document.querySelector('.modal-bg')) location.reload(); } });
   window.addEventListener('hashchange', () => { if (stale) location.reload(); });
   setInterval(() => document.querySelectorAll('.countdown[data-deadline]').forEach((c) => {

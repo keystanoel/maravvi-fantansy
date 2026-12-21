@@ -99,7 +99,7 @@ r.post('/admin/logout', (req, res) => { clearAdminSession(res); res.json({ ok: t
 
 r.post('/logout', (req, res) => { clearSession(res); res.json({ ok: true }); });
 
-r.get('/me', (req, res) => res.json({ user: req.user || null, adminSession: !!req.adminSession }));
+r.get('/me', (req, res) => res.json({ user: req.user || null, adminSession: !!req.adminSession, sessionEnded: !!req.sessionEnded, idleMinutes: require('../auth').IDLE_MIN }));
 
 r.post('/forgot', wrap(async (req, res) => {
   const { email } = req.body || {};
