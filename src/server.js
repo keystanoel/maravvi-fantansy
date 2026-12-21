@@ -25,6 +25,7 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 const sendIndex = (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); };
 app.get(['/', '/index.html'], sendIndex);
+app.get('/admin', (req, res) => res.redirect('/#/admin'));
 // Short invite link with a link preview (WhatsApp etc.), then opens the join prompt in the app
 app.get('/join/:code', async (req, res) => {
   const code = String(req.params.code).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);

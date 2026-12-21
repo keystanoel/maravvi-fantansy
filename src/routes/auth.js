@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { query } = require('../db');
-const { setSession, clearSession } = require('../auth');
+const { setSession, setAdminSession, clearAdminSession, clearSession } = require('../auth');
 const { sendMail } = require('../mailer');
 
 const r = express.Router();
@@ -75,9 +75,31 @@ r.post('/google', wrap(async (req, res) => {
   res.json({ user: { id: u.id, email: u.email, name: u.name, is_admin: u.is_admin }, created });
 }));
 
+/* ---------- Admin login (separate from manager login) ---------- */
+const fails = new Map(); // key -> { n, until }
+const LIMIT = 5, LOCK_MIN = 15;
+r.post('/admin/login', wrap(async (req, res) => {
+  const { email, password } = req.body || {};
+  const key = `${req.ip}|${String(email || '').toLowerCase()}`;
+  const f = fails.get(key);
+  if (f && f.until > Date.now()) return res.status(429).json({ error: `Too many attempts. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} minutes.` });
+  const u = (await query('SELECT * FROM users WHERE lower(email)=lower($1)', [email || ''])).rows[0];
+  const ok = u && u.is_admin && (await bcrypt.compare(password || '', u.password_hash));
+  if (!ok) {
+    const n = (f && !(f.until && f.until <= Date.now()) ? f.n : 0) + 1;
+    fails.set(key, { n, until: n >= LIMIT ? Date.now() + LOCK_MIN * 60000 : 0 });
+    return res.status(401).json({ error: 'Wrong admin email or password.' });
+  }
+  fails.delete(key);
+  setSession(res, u);       // also signed in as this manager
+  setAdminSession(res, u);
+  res.json({ user: { id: u.id, email: u.email, name: u.name, is_admin: u.is_admin }, adminSession: true });
+}));
+r.post('/admin/logout', (req, res) => { clearAdminSession(res); res.json({ ok: true }); });
+
 r.post('/logout', (req, res) => { clearSession(res); res.json({ ok: true }); });
 
-r.get('/me', (req, res) => res.json({ user: req.user || null }));
+r.get('/me', (req, res) => res.json({ user: req.user || null, adminSession: !!req.adminSession }));
 
 r.post('/forgot', wrap(async (req, res) => {
   const { email } = req.body || {};

@@ -632,3 +632,12 @@ a.stat-link:hover, a.stat-link:active { border-color: var(--accent, #2fd17a); tr
 .sf-maker img { height: 34px; width: auto; }
 .fh-crest-img { width: 56px; height: 56px; border-radius: 14px; flex-shrink: 0; }
 .auth-logo { display: block; width: 64px; height: 64px; border-radius: 16px; margin: 0 auto .8rem; }
+/* Admin console look */
+.adm-badge { display: inline-block; font-size: .68rem; font-weight: 800; letter-spacing: .14em; color: #1a1200; background: #f5a623; border-radius: 6px; padding: .2rem .5rem; margin: .2rem 0 .4rem; }
+body.adm-mode .topbar { border-bottom: 3px solid #f5a623; }
+.adm-login .card { border-color: #f5a62366; }
+.adm-btn { background: #f5a623; color: #1a1200; }
+.adm-btn:hover { background: #ffb840; }
+.adm-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.adm-top h1 { margin-top: 0; }
+.right { text-align: right; }

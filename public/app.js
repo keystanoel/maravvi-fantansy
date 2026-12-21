@@ -28,6 +28,7 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `Request failed (${res.status})`);
     err.status = res.status;
+    if (data && data.adminLogin) { S.adminSession = false; if (location.hash.startsWith('#/admin')) setTimeout(() => { toast('Admin session ended. Sign in again.', 'err'); pageAdminLogin(); }, 0); }
     throw err;
   }
   return data;
@@ -154,7 +155,8 @@ async function render(keepScroll = false) {
   const y = window.scrollY;
   renderChrome();
   if (!keepScroll) window.scrollTo(0, 0);
-  if (needsLogin.has(name) && !S.me) { location.hash = '#/login'; return; }
+  if (name !== 'admin') document.body.classList.remove('adm-mode');
+  if (needsLogin.has(name) && !S.me && name !== 'admin') { location.hash = '#/login'; return; }
   const page = routes[name] || pageNotFound;
   if (!keepScroll) $app.innerHTML = '<div class="loader">Loading…</div>';
   try {
@@ -440,7 +442,7 @@ function fantasyMenu() {
     <div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>${S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}<a href="#" data-logout>Log out</a></div>`;
 }
 function bindLogout() {
-  $app.querySelectorAll('[data-logout]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; location.hash = '#/'; });
+  $app.querySelectorAll('[data-logout]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; S.adminSession = false; location.hash = '#/'; });
 }
 
 /* ======================= Season, Explore, More, FDR ======================= */
@@ -499,7 +501,7 @@ function pageMore() {
     ${S.me ? '<button class="btn ghost block" id="lo">Log out</button>' : ''}
     <p class="footer">Maravvi Fantasy · fantasy football for the FDH Bank Premiership</p>`;
   const lo = document.getElementById('lo');
-  if (lo) lo.onclick = async () => { await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; location.hash = '#/'; };
+  if (lo) lo.onclick = async () => { await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; S.adminSession = false; location.hash = '#/'; };
 }
 
 async function pageFdr() {
@@ -1898,15 +1900,36 @@ async function pageProfile() {
   const tf = document.getElementById('tf');
   if (tf) tf.onsubmit = async (e) => { e.preventDefault(); try { await api('/my-team/name', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); toast('Team renamed.', 'ok'); } catch (x) { toast(x.message, 'err'); } };
   document.getElementById('cp').onsubmit = async (e) => { e.preventDefault(); try { await api('/auth/profile', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); e.target.reset(); toast('Password changed.', 'ok'); } catch (x) { toast(x.message, 'err'); } };
-  document.getElementById('logout').onclick = async () => { await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; location.hash = '#/'; };
+  document.getElementById('logout').onclick = async () => { await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; S.adminSession = false; location.hash = '#/'; };
 }
 
 /* ======================= Admin ======================= */
+/* Admin console login: separate from the manager login */
+function pageAdminLogin() {
+  document.body.classList.add('adm-mode');
+  $app.innerHTML = `<div class="auth-wrap adm-login"><div class="center"><img class="auth-logo" src="/img/logo-128.png" alt="Maravvi">
+      <div class="adm-badge">ADMIN CONSOLE</div><h1>Admin sign in</h1><p class="muted">For Maravvi Fantasy administrators only</p></div>
+    <div class="card"><form id="al">
+      <label>Admin email</label><input name="email" type="email" autocomplete="username" required ${S.me && S.me.is_admin ? `value="${esc(S.me.email)}"` : ''}>
+      <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+      <button class="btn block adm-btn" type="submit">Sign in to admin</button></form>
+      <p class="tiny muted center" style="margin:1rem 0 0">Admin sessions end after 12 hours. Managers log in <a href="#/login">here</a>.</p></div></div>`;
+  document.getElementById('al').onsubmit = async (e) => {
+    e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true;
+    try {
+      const r = await api('/auth/admin/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      S.me = r.user; S.adminSession = true; await refreshTeam(); render();
+    } catch (x) { toast(x.message, 'err'); b.disabled = false; }
+  };
+}
+
 async function pageAdmin(tab = 'overview') {
-  if (!S.me.is_admin) { pageNotFound(); return; }
+  if (!S.adminSession) { pageAdminLogin(); return; }
+  document.body.classList.add('adm-mode');
   const tabs = [['overview', 'Overview'], ['seasons', 'Seasons'], ['users', 'Users'], ['teams', 'Teams'], ['leagues', 'Leagues'], ['news', 'News'], ['feed', 'Data feed'], ['results', 'Results & stats'], ['gameweeks', 'Gameweeks'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['clubs', 'Clubs']];
-  $app.innerHTML = `<h1>Admin</h1><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
+  $app.innerHTML = `<div class="adm-top"><div><div class="adm-badge">ADMIN CONSOLE</div><h1>Admin</h1></div><div class="tiny muted right">${esc(S.me.name)}<br><button class="btn sm ghost" id="admOut" style="margin-top:.3rem">Leave admin</button></div></div><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="adm"></div>`;
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { location.hash = `#/admin/${b.dataset.tab}`; });
+  document.getElementById('admOut').onclick = async () => { await api('/auth/admin/logout', { method: 'POST' }); S.adminSession = false; toast('Signed out of admin.', 'ok'); location.hash = '#/'; };
   const el = document.getElementById('adm');
   await ({ overview: admOverview, seasons: admSeasons, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers, teams: admTeams, leagues: admLeagues }[tab] || admOverview)(el);
 }
@@ -2310,7 +2333,7 @@ async function admLeagues(el) {
 (async function start() {
   try {
     const [me] = await Promise.all([api('/auth/me'), refreshBoot()]);
-    S.me = me.user;
+    S.me = me.user; S.adminSession = !!me.adminSession;
     if (S.me) await refreshTeam();
   } catch (e) { $app.innerHTML = `<div class="card empty-state"><h2>Can't reach the server</h2><p>${esc(e.message)}</p></div>`; return; }
   render();
