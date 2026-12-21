@@ -487,6 +487,10 @@ async function tick() {
 function startScheduler() {
   // Finalizing (and the price changes that follow) runs with or without the data feed
   setInterval(() => autoFinalize().catch((e) => console.error('[finalize]', e.message)), 60000);
+  // Club ratings after each gameweek, and daily team news for every player
+  const TN = require('./teamnews');
+  setTimeout(() => TN.maintain().catch((e) => console.error('[teamnews]', e.message)), 8000);
+  setInterval(() => TN.maintain().catch((e) => console.error('[teamnews]', e.message)), 60000);
   if (!KEY()) { console.log('[feed] API_FOOTBALL_KEY not set — automatic results are off.'); return; }
   console.log('[feed] automatic results on.');
   setTimeout(tick, 15000);

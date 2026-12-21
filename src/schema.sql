@@ -238,3 +238,9 @@ CREATE TABLE IF NOT EXISTS retired_emails (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;
+-- Club strength rating 1 (easiest opponent) – 5 (hardest); drives fixture difficulty
+ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating INT NOT NULL DEFAULT 3;
+ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating_locked BOOLEAN NOT NULL DEFAULT FALSE;
+-- Why a player is out/doubtful (shown with their next match in daily news); benched for a gameweek
+ALTER TABLE players ADD COLUMN IF NOT EXISTS reason TEXT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS bench_gw INT;

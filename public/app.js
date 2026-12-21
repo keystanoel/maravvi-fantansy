@@ -10,7 +10,7 @@ const P = (id) => S.players[id];
 const C = (id) => S.clubs[id] || { short_name: '?', name: '?', color: '#999', color2: '#fff' };
 const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
 const POS_NAME = { GK: 'Goalkeepers', DEF: 'Defenders', MID: 'Midfielders', FWD: 'Forwards' };
-const STATUS = { a: '', d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Unavailable' };
+const STATUS = { a: '', d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Not in squad' };
 const fmtDate = (d, opts = {}) => new Date(d).toLocaleString('en-GB', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...opts });
 const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
 const toLocalInput = (iso) => (iso ? new Date(new Date(iso).getTime() + 2 * 3600e3).toISOString().slice(0, 16) : '');
@@ -352,8 +352,8 @@ async function pageHome() {
     const top = pg.filter((x) => x.new_price > x.old_price && P(x.id))[0];
     fantasyNews.push({ at: new Date(Math.max(...pg.map((x) => new Date(x.created_at)))), icon: '💹', href: '#/prices', title: `Price changes after Gameweek ${g}: ${ups} up, ${downs} down${top ? ` — ${P(top.id).name} now K${money(top.new_price)}m` : ''}`, meta: 'Price Changes' });
   }
-  const knocks = S.boot.players.filter((p) => ['i', 'd', 's'].includes(p.status) && p.news && p.news !== 'Sample player');
-  if (knocks.length) fantasyNews.push({ at: new Date(Date.now() - 1000), icon: '🩹', href: '#/stats/players', title: `Team news: ${knocks.filter((p) => p.status === 'i').length} injured, ${knocks.filter((p) => p.status === 'd').length} doubtful, ${knocks.filter((p) => p.status === 's').length} suspended`, meta: knocks.slice(0, 3).map((p) => `${esc(p.name)} (${STATUS[p.status]})`).join(', ') });
+  const knocks = S.boot.players.filter((p) => ['i', 'd', 's', 'u'].includes(p.status));
+  if (knocks.length) fantasyNews.push({ at: new Date(Date.now() - 1000), icon: '🩹', href: '#/stats/players', title: `Team news: ${knocks.filter((p) => p.status === 'i').length} injured, ${knocks.filter((p) => p.status === 'd').length} doubtful, ${knocks.filter((p) => p.status === 's').length} suspended, ${knocks.filter((p) => p.status === 'u').length} not in squad`, meta: knocks.slice(0, 3).map((p) => `${esc(p.name)} (${STATUS[p.status]})`).join(', ') });
   fantasyNews.sort((x, y) => y.at - x.at);
 
   // ---- Highlights (videos)
@@ -532,7 +532,7 @@ async function pageFdr() {
     const all = cells.flat(); const avg = all.length ? all.reduce((t, x) => t + x.d, 0) / all.length : 3;
     return { c, cells, avg };
   }).sort((a, b) => a.avg - b.avg);
-  $app.innerHTML = `<h1>Fixture Difficulty Rating</h1><p class="muted small">Next ${gws.length} gameweeks. Difficulty comes from each opponent's position in the log table, and away games against top-half sides count as harder. Clubs with the easiest run are at the top.</p>
+  $app.innerHTML = `<h1>Fixture Difficulty Rating</h1><p class="muted small">Next ${gws.length} gameweeks. Difficulty is the opponent's club rating: 4 clubs are rated 5, then 3 each rated 4, 3, 2 and 1, following the log table after every gameweek. Clubs with the easiest run are at the top.</p>
     <div class="card flush"><div class="table-wrap"><table class="fdr-grid"><tr><th>Club</th>${gws.map((g) => `<th class="center">GW${g}</th>`).join('')}<th class="num">Avg</th></tr>
     ${rows.map((r) => `<tr><td><span class="club-dot" style="background:${r.c.color}"></span><b>${esc(r.c.short_name)}</b></td>${r.cells.map((cs) => `<td>${cs.map((x) => `<div class="fdr fdr${x.d}">${esc(x.label)}</div>`).join('') || '<span class="muted">–</span>'}</td>`).join('')}<td class="num">${r.avg.toFixed(1)}</td></tr>`).join('')}</table></div></div>
     <div class="legend-row" style="margin-top:.6rem">${[1, 2, 3, 4, 5].map((d) => `<span><i class="fdr${d}"></i>${d}</span>`).join('')}</div>`;
@@ -595,13 +595,9 @@ function bindPlayerInfo(root) {
 
 /* ---------- Player page (full screen) ---------- */
 /** Fixture difficulty 1 (easy) – 5 (hard) from the opponent's league position. */
-function difficulty(oppId, home) {
-  if (!S.fixtures || !S.fixtures.some((f) => f.finished)) return 3;
-  const t = computeTable(S.fixtures); const r = t.find((x) => x.club.id === oppId); if (!r) return 3;
-  const q = r.pos / t.length;
-  let d = q <= 0.19 ? 5 : q <= 0.38 ? 4 : q <= 0.69 ? 3 : 2;
-  if (!home && d < 5 && q <= 0.5) d++; // tougher away against top half
-  return d;
+function difficulty(oppId) {
+  const c = S.boot && S.boot.clubs.find((x) => x.id === oppId);
+  return (c && c.rating) || 3;
 }
 async function playerStats() {
   if (!S.statsCache || Date.now() - S.statsCache.at > 60000) S.statsCache = { at: Date.now(), data: await api('/stats') };
@@ -2097,7 +2093,9 @@ async function pageSeasons(idArg) {
 async function admNews(el, editId) {
   const list = await api('/news');
   const ed = list.find((n) => n.id === editId);
-  el.innerHTML = `<div class="card"><h2>${ed ? 'Edit article' : 'Publish news'}</h2><form id="nf">
+  el.innerHTML = `<div class="card"><div class="card-head"><h2>Daily team news</h2><button class="btn sm ghost" id="tnNow">Publish today's team news now</button></div>
+      <p class="small muted">Every morning at 07:00 a Team news article is published with each club's injured, doubtful, out and benched players and their next match difficulty. Every player's news line is refreshed at the same time.</p></div>
+    <div class="card"><h2>${ed ? 'Edit article' : 'Publish news'}</h2><form id="nf">
       <label>Section</label><select name="category">${[['league', 'League news'], ['fantasy', 'Fantasy news'], ['highlight', 'Highlight (video)']].map(([k, l]) => `<option value="${k}" ${(ed?.category || 'league') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label>Title</label><input name="title" required maxlength="140" value="${esc(ed?.title || '')}">
       <label>Text</label><textarea name="body" style="min-height:200px;font-family:inherit;font-size:.95rem" placeholder="Leave a blank line between paragraphs.">${esc(ed?.body || '')}</textarea>
@@ -2315,8 +2313,11 @@ function playerForm(p, el) {
     <div class="grid g3"><div><label>Club</label><select name="club_id">${S.boot.clubs.map((c) => `<option value="${c.id}" ${c.id === (p?.club_id ?? Number(S.admPF?.club)) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
       <div><label>Position</label><select name="position">${['GK', 'DEF', 'MID', 'FWD'].map((x) => `<option ${x === p?.position ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
       <div><label>Price (Km)</label><input name="price" type="number" step="0.1" min="3" max="15" value="${p?.price ?? 4.5}" required></div></div>
-    <label>Status</label><select name="status">${Object.entries({ a: 'Available', d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Unavailable / left club' }).map(([k, v]) => `<option value="${k}" ${k === (p?.status || 'a') ? 'selected' : ''}>${v}</option>`).join('')}</select>
-    <label>News</label><input name="news" value="${esc(p?.news || '')}" placeholder="e.g. Hamstring — expected back GW12">
+    <label>Status</label><select name="status">${Object.entries({ a: 'Available', d: 'Doubtful', i: 'Injured', s: 'Suspended', u: 'Not in squad' }).map(([k, v]) => `<option value="${k}" ${k === (p?.status || 'a') ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <div class="grid g2"><div><label>Reason</label><input name="news" value="${esc(p?.reason || '')}" placeholder="e.g. Hamstring strain"></div>
+      <div><label>Chance of playing (doubtful)</label><select name="chance">${['', 25, 50, 75].map((x) => `<option value="${x}" ${String(p?.chance ?? '') === String(x) ? 'selected' : ''}>${x === '' ? '–' : x + '%'}</option>`).join('')}</select></div></div>
+    ${p?.news ? `<p class="tiny muted">Today's news: ${esc(p.news)}</p>` : ''}
+    <p class="tiny muted">Player news is written automatically every day from the status, reason and the next match difficulty.</p>
     <div class="err"></div><div class="inline" style="margin-top:1rem"><button class="btn" type="submit">Save</button>${p ? '<button class="btn red" type="button" id="delP">Delete</button>' : ''}</div></form>`);
   m.el.querySelector('#pf').onsubmit = async (e) => {
     e.preventDefault();
@@ -2328,8 +2329,12 @@ function playerForm(p, el) {
 }
 
 async function admClubs(el) {
-  el.innerHTML = `<div class="card flush"><div class="table-wrap"><table><tr><th>Name</th><th>Short</th><th>Colours</th><th class="num">Players</th><th></th></tr>
-    ${S.boot.clubs.map((c) => `<tr data-c="${c.id}"><td><input data-k="name" value="${esc(c.name)}"></td><td><input data-k="short_name" value="${esc(c.short_name)}" style="width:70px" maxlength="4"></td>
+  const cnt = [5, 4, 3, 2, 1].map((r) => `${S.boot.clubs.filter((c) => c.rating === r).length}× ${r}`).join(' · ');
+  el.innerHTML = `<div class="card"><div class="card-head"><h2>Club ratings</h2><button class="btn sm ghost" id="rerate">Re-rate all from table</button></div>
+    <p class="small muted">Each club's rating (1 easy – 5 hard) is the difficulty of playing against it. Ratings follow the log table after every gameweek: 4 clubs rated 5, then 3 each rated 4, 3, 2 and 1. Pick a number to fix a club's rating; pick Auto to let the table decide.</p><p class="small"><b>Now:</b> ${cnt}</p></div>
+    <div class="card flush"><div class="table-wrap"><table><tr><th>Name</th><th>Short</th><th class="num">Rating</th><th>Colours</th><th class="num">Players</th><th></th></tr>
+    ${[...S.boot.clubs].sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name)).map((c) => `<tr data-c="${c.id}"><td data-sort="${esc(c.name)}"><input data-k="name" value="${esc(c.name)}"></td><td data-sort="${esc(c.short_name)}"><input data-k="short_name" value="${esc(c.short_name)}" style="width:70px" maxlength="4"></td>
+      <td class="num" data-sort="${c.rating}"><select data-k="rating" style="width:auto"><option value="auto" ${c.rating_locked ? '' : 'selected'}>Auto (${c.rating})</option>${[5, 4, 3, 2, 1].map((r) => `<option value="${r}" ${c.rating_locked && c.rating === r ? 'selected' : ''}>${r}${c.rating_locked && c.rating === r ? ' (fixed)' : ''}</option>`).join('')}</select> <span class="fdr fdr${c.rating}" style="display:inline-block;min-width:1.6em">${c.rating}</span></td>
       <td class="inline" style="flex-wrap:nowrap"><input type="color" data-k="color" value="${c.color}" style="width:44px;padding:2px"><input type="color" data-k="color2" value="${c.color2}" style="width:44px;padding:2px"><span class="shirt" style="width:30px;height:28px;display:inline-block">${shirt(c)}</span></td>
       <td class="num">${S.boot.players.filter((p) => p.club_id === c.id).length}</td>
       <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save>Save</button><button class="btn sm red" data-del>×</button></td></tr>`).join('')}</table></div></div>
@@ -2339,6 +2344,10 @@ async function admClubs(el) {
     tr.querySelector('[data-save]').onclick = async () => { const b = {}; tr.querySelectorAll('[data-k]').forEach((i) => { b[i.dataset.k] = i.value; }); try { await api(`/admin/clubs/${tr.dataset.c}`, { method: 'PUT', body: b }); toast('Saved.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
     tr.querySelector('[data-del]').onclick = async () => { if (!await ask('Delete this club?\n\nIts players are removed too.')) return; try { await api(`/admin/clubs/${tr.dataset.c}`, { method: 'DELETE' }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
   });
+  document.getElementById('rerate').onclick = async () => {
+    if (!(await ask('Re-rate every club from the log table?\n\nFixed ratings are cleared and all clubs go back to Auto.', { ok: 'Re-rate', danger: false }))) return;
+    try { await api('/admin/clubs/rate', { method: 'POST', body: { unlock: true } }); toast('Ratings updated.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
+  };
   document.getElementById('ac').onsubmit = async (e) => { e.preventDefault(); try { await api('/admin/clubs', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); reloadAdmin(); } catch (x) { toast(x.message, 'err'); } };
 }
 

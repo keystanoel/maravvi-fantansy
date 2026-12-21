@@ -36,10 +36,24 @@ r.post('/clubs', wrap(async (req, res) => {
 }));
 r.put('/clubs/:id', wrap(async (req, res) => {
   const { name, short_name, color, color2 } = req.body;
-  const { rows } = await query('UPDATE clubs SET name=$1, short_name=$2, color=$3, color2=$4 WHERE id=$5 RETURNING *',
-    [name, String(short_name).toUpperCase(), color, color2, req.params.id]);
+  const c0 = (await query('SELECT rating, rating_locked FROM clubs WHERE id=$1', [req.params.id])).rows[0];
+  if (!c0) throw new RuleError('Club not found.');
+  let rating = c0.rating, locked = c0.rating_locked;
+  if (req.body.rating !== undefined && req.body.rating !== '') {
+    if (req.body.rating === 'auto') locked = false;
+    else { rating = Number(req.body.rating); if (!(rating >= 1 && rating <= 5)) throw new RuleError('Rating must be 1 to 5.'); locked = true; }
+  }
+  const { rows } = await query('UPDATE clubs SET name=$1, short_name=$2, color=$3, color2=$4, rating=$5, rating_locked=$6 WHERE id=$7 RETURNING *',
+    [name, String(short_name).toUpperCase(), color, color2, rating, locked, req.params.id]);
+  const TN = require('../teamnews'); if (!locked) await TN.rateClubs(); await TN.refreshPlayerNews();
   res.json(rows[0]);
 }));
+r.post('/clubs/rate', wrap(async (req, res) => {
+  const TN = require('../teamnews');
+  if (req.body && req.body.unlock) await query('UPDATE clubs SET rating_locked=FALSE');
+  const r0 = await TN.rateClubs(); await TN.refreshPlayerNews(); res.json(r0);
+}));
+r.post('/team-news', wrap(async (req, res) => { res.json(await require('../teamnews').publishDailyNews({ force: true })); }));
 r.delete('/clubs/:id', wrap(async (req, res) => {
   const used = await query('SELECT 1 FROM fixtures WHERE home_club_id=$1 OR away_club_id=$1 LIMIT 1', [req.params.id]);
   if (used.rowCount) throw new RuleError('This club has fixtures; delete those first.');
@@ -57,15 +71,17 @@ function checkPlayer(b) {
 }
 r.post('/players', wrap(async (req, res) => {
   const price = checkPlayer(req.body);
-  const { rows } = await query('INSERT INTO players (club_id, name, position, price, status, news) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+  const { rows } = await query('INSERT INTO players (club_id, name, position, price, status, reason) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
     [req.body.club_id, req.body.name.trim(), req.body.position, price, req.body.status || 'a', req.body.news || null]);
+  await require('../teamnews').refreshPlayerNews();
   res.json(rows[0]);
 }));
 r.put('/players/:id', wrap(async (req, res) => {
   const price = checkPlayer(req.body);
   const { rows } = await query(
-    'UPDATE players SET club_id=$1, name=$2, position=$3, price=$4, status=$5, news=$6 WHERE id=$7 RETURNING *',
-    [req.body.club_id, req.body.name.trim(), req.body.position, price, req.body.status || 'a', req.body.news || null, req.params.id]);
+    'UPDATE players SET club_id=$1, name=$2, position=$3, price=$4, status=$5, reason=$6, chance=COALESCE($8, chance), return_gw=CASE WHEN $5=\'a\' THEN NULL ELSE return_gw END WHERE id=$7 RETURNING *',
+    [req.body.club_id, req.body.name.trim(), req.body.position, price, req.body.status || 'a', req.body.news || null, req.params.id, req.body.chance ? Number(req.body.chance) : null]);
+  await require('../teamnews').refreshPlayerNews();
   res.json(rows[0]);
 }));
 r.delete('/players/:id', wrap(async (req, res) => {
@@ -269,27 +285,7 @@ function simulateSide(players, goalsFor, goalsAgainst) {
 
 const INJURIES = ['Hamstring injury', 'Ankle injury', 'Knee injury', 'Groin strain', 'Calf strain', 'Thigh injury', 'Back problem', 'Illness', 'Concussion', 'Shoulder injury'];
 /** After simulated matches: a few players pick up knocks (injured or doubtful). */
-async function simulateKnocks(gw) {
-  const played = (await query(`SELECT DISTINCT ps.player_id FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id
-    JOIN players p ON p.id=ps.player_id WHERE f.gameweek_id=$1 AND ps.minutes > 0 AND p.status='a'`, [gw.id])).rows.map((r) => r.player_id);
-  let injured = 0, doubtful = 0;
-  for (const id of played) {
-    const r = Math.random();
-    const what = INJURIES[rnd(INJURIES.length)];
-    if (r < 0.025) {
-      const weeks = 1 + rnd(4); // out for 1-4 gameweeks
-      await query(`UPDATE players SET status='i', chance=0, return_gw=$1, news=$2 WHERE id=$3`,
-        [gw.number + 1 + weeks, `${what} — expected back Gameweek ${gw.number + 1 + weeks}`, id]);
-      injured++;
-    } else if (r < 0.06) {
-      const chance = [25, 50, 75][rnd(3)];
-      await query(`UPDATE players SET status='d', chance=$1, return_gw=$2, news=$3 WHERE id=$4`,
-        [chance, gw.number + 2, `${what} — ${chance}% chance of playing`, id]);
-      doubtful++;
-    }
-  }
-  return { injured, doubtful };
-}
+const simulateKnocks = (gw) => require('../teamnews').simulateKnocks(gw);
 
 async function simulateGameweek(gwId) {
   const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [gwId])).rows[0];

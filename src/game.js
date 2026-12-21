@@ -298,8 +298,9 @@ async function endOfGameweek(db, gw) {
     WHERE p.id IN (SELECT ps.player_id FROM player_stats ps JOIN fixtures f ON f.id=ps.fixture_id WHERE f.gameweek_id=$1 AND ps.red > 0)
       AND p.status <> 'u'`, [gw.id, gw.number + 2, gw.number]);
   // Back from injury / suspension
-  await db.query(`UPDATE players SET status='a', news=NULL, return_gw=NULL, chance=NULL
-    WHERE status IN ('i','d','s') AND return_gw IS NOT NULL AND return_gw <= $1`, [gw.number + 1]);
+  await db.query(`UPDATE players SET status='a', news=NULL, reason=NULL, return_gw=NULL, chance=NULL
+    WHERE status IN ('i','d','s','u') AND return_gw IS NOT NULL AND return_gw <= $1`, [gw.number + 1]);
+  await db.query('UPDATE players SET bench_gw=NULL WHERE bench_gw IS NOT NULL AND bench_gw <= $1', [gw.number]);
 }
 
 /** Save a fixture's score and per-player stats (replaces existing stats). Returns the gameweek id. */
