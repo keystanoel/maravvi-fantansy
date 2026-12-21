@@ -500,6 +500,8 @@ async function tick() {
 function startScheduler() {
   // Finalizing (and the price changes that follow) runs with or without the data feed
   setInterval(() => autoFinalize().catch((e) => console.error('[finalize]', e.message)), 60000);
+  // Simulated matches: confirmed line-ups one hour before kick-off
+  setInterval(() => require('./lineups').maintain().catch((e) => console.error('[lineups]', e.message)), 60000);
   // Club ratings after each gameweek, and daily team news for every player
   const TN = require('./teamnews');
   setTimeout(() => TN.maintain().catch((e) => console.error('[teamnews]', e.message)), 8000);

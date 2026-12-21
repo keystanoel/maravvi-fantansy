@@ -249,12 +249,14 @@ function weighted(list, w) {
   for (const x of list) { r -= w(x); if (r <= 0) return x; } return list[list.length - 1];
 }
 /** Pick a plausible XI + subs for a club and play a match for it. */
-function simulateSide(players, goalsFor, goalsAgainst) {
+function simulateSide(players, goalsFor, goalsAgainst, lineup) {
   const avail = players.filter((p) => p.status === 'a' || (p.status === 'd' && Math.random() * 100 < (p.chance ?? 50)));
   const pick = (pos, n) => avail.filter((p) => p.position === pos)
     .map((p) => ({ p, k: Number(p.price) + Math.random() * 3 })).sort((a, b) => b.k - a.k).slice(0, n).map((x) => x.p);
-  const xi = [...pick('GK', 1), ...pick('DEF', 4), ...pick('MID', 4), ...pick('FWD', 2)];
-  const bench = avail.filter((p) => !xi.includes(p) && p.position !== 'GK').sort(() => Math.random() - 0.5);
+  // The confirmed line-up, when there is one: exactly those eleven start
+  const named = (list) => (list || []).map((x) => players.find((p) => p.id === x.id)).filter(Boolean);
+  const xi = lineup ? named(lineup.xi) : [...pick('GK', 1), ...pick('DEF', 4), ...pick('MID', 4), ...pick('FWD', 2)];
+  const bench = (lineup ? named(lineup.subs) : avail.filter((p) => !xi.includes(p))).filter((p) => p.position !== 'GK').sort(() => Math.random() - 0.5);
   const stats = new Map();
   const row = (p) => { if (!stats.has(p.id)) stats.set(p.id, { player_id: p.id, position: p.position, minutes: 0, goals: 0, assists: 0, saves: 0, pens_saved: 0, pens_missed: 0, yellow: 0, red: 0, own_goals: 0, bonus: 0 }); return stats.get(p.id); };
   xi.forEach((p) => { row(p).minutes = 90; });
@@ -290,6 +292,7 @@ const simulateKnocks = async () => ({}); // knocks now happen hourly (teamnews.h
 async function simulateGameweek(gwId) {
   const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [gwId])).rows[0];
   if (!gw) throw new RuleError('Gameweek not found.');
+  await require('../lineups').confirmGameweek(gw.id); // line-ups first, even when simulating early
   const players = (await query('SELECT * FROM players')).rows;
   let done = 0;
   await tx(async (db) => {
@@ -298,8 +301,9 @@ async function simulateGameweek(gwId) {
     const fixtures = (await db.query('SELECT * FROM fixtures WHERE gameweek_id=$1 AND NOT finished', [gw.id])).rows;
     for (const f of fixtures) {
       const hs = poisson(1.35), as = poisson(1.05);
-      const home = simulateSide(players.filter((p) => p.club_id === f.home_club_id), hs, as);
-      const away = simulateSide(players.filter((p) => p.club_id === f.away_club_id), as, hs);
+      const ls = (f.detail && f.detail.lineups) || [], side = (s) => ls.find((l) => l.side === s && l.xi.length && l.xi[0].id);
+      const home = simulateSide(players.filter((p) => p.club_id === f.home_club_id), hs, as, side('home'));
+      const away = simulateSide(players.filter((p) => p.club_id === f.away_club_id), as, hs, side('away'));
       // Bonus 3-2-1 to the best performers of the match
       const all = [...home, ...away].map((s) => {
         const conceded = home.includes(s) ? as : hs;
