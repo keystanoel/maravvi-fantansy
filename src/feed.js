@@ -193,7 +193,7 @@ async function syncSquads({ removeSamples = false } = {}) {
   let removed = 0;
   if (removeSamples) {
     const { rows } = await query(`
-      DELETE FROM players p WHERE p.news = 'Sample player' AND p.ext_id IS NULL
+      DELETE FROM players p WHERE p.is_sample AND p.ext_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM squad_players sp WHERE sp.player_id=p.id)
         AND NOT EXISTS (SELECT 1 FROM picks pk WHERE pk.player_id=p.id)
         AND NOT EXISTS (SELECT 1 FROM player_stats ps WHERE ps.player_id=p.id)
@@ -372,6 +372,18 @@ function awardBonus(stats) {
   [3, 2, 1].forEach((b, i) => { if (ranked[i]) ranked[i].s.bonus = b; });
 }
 
+/** What Maravvi Score shows on its match page. Players carry the feed's ids (players.ext_id). */
+function matchDetail(item, lineups, playerStats, teamStats) {
+  const side = (t) => (t && t.id === item.teams.home.id ? 'home' : 'away');
+  const man = ({ player: p }) => ({ ext: p.id, name: p.name, num: p.number, pos: p.pos, grid: p.grid });
+  return {
+    lineups: lineups.map((l) => ({ side: side(l.team), formation: l.formation || null, coach: (l.coach && l.coach.name) || null,
+      xi: (l.startXI || []).filter((x) => x.player).map(man), subs: (l.substitutes || []).filter((x) => x.player).map(man) })),
+    stats: teamStats.map((t) => ({ side: side(t.team), items: Object.fromEntries((t.statistics || []).map((s) => [s.type, s.value])) })),
+    players: playerStats.flatMap((t) => (t.players || []).map((p) => ({ ext: p.player.id, side: side(t.team), stats: (p.statistics && p.statistics[0]) || {} }))),
+  };
+}
+
 /** Update one fixture from the feed. detail=true fetches events/line-ups/player stats. */
 async function updateFixture(item, { detail = false } = {}) {
   const f = (await query('SELECT * FROM fixtures WHERE ext_id=$1', [item.fixture.id])).rows[0];
@@ -394,6 +406,7 @@ async function updateFixture(item, { detail = false } = {}) {
     fx.lineups === false ? [] : api('/fixtures/lineups', { fixture: item.fixture.id }),
   ]);
   const playerStats = finished && fx.statistics_players !== false ? await api('/fixtures/players', { fixture: item.fixture.id }).catch(() => []) : [];
+  const teamStats = finished && fx.statistics_fixtures !== false ? await api('/fixtures/statistics', { fixture: item.fixture.id }).catch(() => []) : [];
   const stats = await buildStats(f, item, events, lineups, playerStats);
   if (finished) awardBonus(stats);
   const timeline = events.map((e) => ({
@@ -402,7 +415,7 @@ async function updateFixture(item, { detail = false } = {}) {
   }));
   await tx(async (db) => {
     await G.saveResult(db, f.id, { home_score: hs, away_score: as, started, finished, stats });
-    await db.query('UPDATE fixtures SET events=$1 WHERE id=$2', [JSON.stringify(timeline), f.id]);
+    await db.query('UPDATE fixtures SET events=$1, detail=$2 WHERE id=$3', [JSON.stringify(timeline), JSON.stringify(matchDetail(item, lineups, playerStats, teamStats)), f.id]);
   });
   await G.computeGameweek(f.gameweek_id);
   if (finished && !f.finished) await log(`Full time: ${item.teams.home.name} ${hs}-${as} ${item.teams.away.name} — ${stats.length} player stats saved.`);
@@ -519,4 +532,4 @@ async function status() {
   };
 }
 
-module.exports = { importSeason, syncLive, syncFixtures, syncSquads, syncTeams, discoverLeague, startScheduler, status, setSetting, getSetting, log, buildStats };
+module.exports = { importSeason, syncLive, syncFixtures, syncSquads, syncTeams, discoverLeague, updateFixture, startScheduler, status, setSetting, getSetting, log, buildStats };

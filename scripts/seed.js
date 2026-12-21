@@ -51,13 +51,25 @@ async function seedBasics() {
           do { name = `${pick(FIRST)} ${pick(LAST)}`; } while (used.has(name));
           used.add(name);
           const price = Math.round((lo + rnd() * (hi - lo)) * 2) / 2;
-          await query("INSERT INTO players (club_id, name, position, price, news) VALUES ($1,$2,$3,$4,'Sample player')",
+          await query("INSERT INTO players (club_id, name, position, price, news, is_sample) VALUES ($1,$2,$3,$4,'Sample player',TRUE)",
             [c.id, name, pos, price]);
         }
       }
     }
     console.log('Added sample players.');
   }
+}
+
+/**
+ * Mark sample players created before is_sample existed. Only players made in the first seeding run
+ * (within 10 minutes of the oldest player) with a name from the lists above, and unknown to the feed, count.
+ */
+async function markSamples() {
+  const { rowCount } = await query(`UPDATE players p SET is_sample = (p.ext_id IS NULL
+      AND p.created_at < (SELECT MIN(created_at) FROM players) + INTERVAL '10 minutes'
+      AND split_part(p.name, ' ', 1) = ANY($1) AND split_part(p.name, ' ', 2) = ANY($2) AND split_part(p.name, ' ', 3) = '')
+    WHERE p.is_sample IS NULL`, [FIRST, LAST]);
+  return rowCount;
 }
 
 async function main() {
@@ -83,4 +95,4 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
 
-module.exports = { seedBasics };
+module.exports = { seedBasics, markSamples };

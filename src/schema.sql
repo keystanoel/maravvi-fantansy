@@ -245,3 +245,8 @@ ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating_locked BOOLEAN NOT NULL DEFAUL
 ALTER TABLE players ADD COLUMN IF NOT EXISTS reason TEXT;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS bench_gw INT;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS status_until TIMESTAMPTZ; -- hourly team-news status ends at this time
+
+-- Invented practice players from the seed. (Their news line can't mark them: team news rewrites it.) NULL = not checked yet
+ALTER TABLE players ADD COLUMN IF NOT EXISTS is_sample BOOLEAN;
+-- Line-ups, coaches, match statistics and player match figures from the feed; read by Maravvi Score
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS detail JSONB;

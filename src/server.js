@@ -64,6 +64,7 @@ migrate()
       await require('../scripts/seed').seedBasics();
       console.log('Seeded clubs and sample players.');
     }
+    await require('../scripts/seed').markSamples();
   })
   .then(() => app.listen(PORT, () => {
     console.log(`Maravvi Fantasy running on port ${PORT}`);
