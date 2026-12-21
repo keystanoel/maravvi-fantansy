@@ -417,7 +417,7 @@ async function pageFantasy() {
   const next = b.next ? gwByNum(b.next) : null;
   if (!t.entry) {
     $app.innerHTML = `<div class="fh-card"><div class="fh-name">Welcome, ${esc(S.me.name.split(' ')[0])}!</div><p>Pick 15 players to enter the game.</p>
-      ${next ? `<div class="fh-deadline">${esc(next.name)} deadline: ${fmtDeadline(next.deadline)}</div>` : ''}<a class="fh-btn" href="#/create">${ICONS.fantasy} Pick your squad</a></div>${await lastSeasonCard()}${fantasyMenu()}`;
+      ${next ? `<div class="fh-deadline">${esc(next.name)} deadline: ${fmtDeadline(next.deadline)}</div>` : ''}<a class="fh-btn" href="#/create">${ICONS.fantasy} Pick your squad</a></div>${await lastSeasonCard()}${fantasyMenu()}${accountMenu()}`;
     bindLogout();
     return;
   }
@@ -443,15 +443,19 @@ async function pageFantasy() {
     <div class="menu-card"><h2>Leagues &amp; Cups</h2>
       <a href="#/league/overall"><span>Overall<span class="sub">Rank ${e.overall_rank.toLocaleString()} of ${b.totalTeams.toLocaleString()}</span></span></a>
       ${leagues.map((l) => `<a href="#/league/${l.id}"><span>${esc(l.name)}<span class="sub">Rank ${l.my_rank ?? '–'} of ${l.members}</span></span></a>`).join('')}
-      <a href="#/leagues"><span>Create or join a league</span></a></div>`;
+      <a href="#/leagues"><span>Create or join a league</span></a></div>
+    ${accountMenu()}`;
   bindLogout();
 }
 function fantasyMenu() {
   return `<div class="menu-card">
     ${S.boot.seasonComplete || (S.me && S.me.is_admin) ? `<a href="#/wrapped"><span>🎁 Season Wrapped<span class="sub">${S.boot.seasonComplete ? 'Your season in review' : 'Admin preview — unlocks after Gameweek ' + S.boot.seasonGameweeks}</span></span></a>` : ''}
     <a href="#/fixtures">Fixtures</a><a href="#/prices">Price Changes</a><a href="#/fdr">Fixture Difficulty Rating</a><a href="#/stats/players">Player Statistics</a>
-    <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a><a href="#/about">About this app</a></div>
-    <div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>${S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}<a href="#" data-logout>Log out</a></div>`;
+    <a href="#/stats/dream">Team of the Week</a>${S.team && S.team.entry ? '<a href="#/history">Gameweek history</a>' : ''}<a href="#/rules">Rules &amp; scoring</a><a href="#/about">About this app</a></div>`;
+}
+// Always the last card on the Fantasy page, just above the footer. Admin is reached only by its own link (/admin).
+function accountMenu() {
+  return `<div class="menu-card"><a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a><a href="#" data-logout>Log out</a></div>`;
 }
 function bindLogout() {
   $app.querySelectorAll('[data-logout]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api('/auth/logout', { method: 'POST' }); S.me = null; S.team = null; S.adminSession = false; location.hash = '#/'; });
@@ -509,7 +513,7 @@ function pageMore() {
   $app.innerHTML = `<h1>More</h1>
     <div class="menu-card">${S.me ? `<a href="#/profile"><span>My account<span class="sub">${esc(S.me.email)}</span></span></a>` : '<a href="#/login">Log in</a><a href="#/register">Create account</a>'}
       <a href="#/rules">Rules &amp; scoring</a><a href="#/leagues">Leagues</a><a href="#/stats/leaders">Stats centre</a>
-      ${S.me && S.me.is_admin ? '<a href="#/admin">Admin</a>' : ''}</div>
+</div>
     ${S.me ? '<button class="btn ghost block" id="lo">Log out</button>' : ''}
     <p class="footer">Maravvi Fantasy · fantasy football for the FDH Bank Premiership</p>`;
   const lo = document.getElementById('lo');
@@ -1635,7 +1639,7 @@ async function pageStats(tab = 'leaders', arg) {
     list.sort((a, b) => (b[f.sort] - a[f.sort]) || (b.total_points - a.total_points));
     S.statList = list;
     body = `<div class="card"><div class="tabs" style="margin-bottom:.5rem">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((p) => `<button data-pos="${p}" class="${f.pos === p ? 'on' : ''}">${p === 'ALL' ? 'All' : POS_NAME[p]}</button>`).join('')}</div>
-      <div class="inline" style="flex-wrap:nowrap"><input id="q" placeholder="Search player" value="${esc(f.q)}" style="flex:2"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <div class="inline" style="flex-wrap:nowrap"><input id="q" placeholder="Search player" value="${esc(f.q)}" style="flex:2"><select id="club" style="flex:1;min-width:0"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <button class="btn ghost sm" id="csv">Download CSV</button></div></div>
       <div class="card flush"><div class="table-wrap" style="max-height:70vh"><table><tr><th>Player</th>${cols.map(([k, l]) => `<th class="num" data-sort="${k}" style="cursor:pointer" title="Sort by ${l}">${l}${f.sort === k ? ' ▼' : ''}</th>`).join('')}</tr>
       ${list.slice(0, 300).map((p) => `<tr class="click" data-info="${p.id}"><td><span class="pos ${p.position}">${p.position}</span> <b>${esc(p.name)}</b> <span class="tiny muted">${esc(C(p.club_id).short_name)}</span></td>
@@ -1943,8 +1947,40 @@ async function pageAdmin(tab = 'overview') {
   $app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { location.hash = `#/admin/${b.dataset.tab}`; });
   document.getElementById('admOut').onclick = async () => { await api('/auth/admin/logout', { method: 'POST' }); S.adminSession = false; toast('Signed out of admin.', 'ok'); location.hash = '#/'; };
   const el = document.getElementById('adm');
+  new MutationObserver(() => sortableTables(el)).observe(el, { childList: true, subtree: true });
   await ({ overview: admOverview, seasons: admSeasons, news: admNews, feed: admFeed, results: admResults, gameweeks: admGameweeks, fixtures: admFixtures, players: admPlayers, clubs: admClubs, users: admUsers, teams: admTeams, leagues: admLeagues }[tab] || admOverview)(el);
 }
+/* Click any column header in admin to sort; click again to reverse */
+function sortableTables(root) {
+  const val = (td) => {
+    if (!td) return '';
+    const t = (td.dataset.sort ?? td.textContent).trim();
+    const n = t.replace(/^K|m$|,|%|pts$/gi, '').trim();
+    if (n !== '' && n !== '–' && !isNaN(Number(n))) return Number(n);
+    const d = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(t); if (d) return Number(`${d[3]}${d[2]}${d[1]}`);
+    return t.toLowerCase();
+  };
+  root.querySelectorAll('table:not([data-sorted])').forEach((tbl) => {
+    tbl.dataset.sorted = '1';
+    const head = tbl.querySelector('tr'); if (!head || !head.querySelector('th')) return;
+    [...head.children].forEach((th, i) => {
+      if (!th.textContent.trim()) return;
+      th.classList.add('sortable');
+      th.onclick = () => {
+        const dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
+        head.querySelectorAll('th').forEach((h) => { delete h.dataset.dir; });
+        th.dataset.dir = dir;
+        const rows = [...tbl.querySelectorAll('tr')].filter((r) => r !== head && r.querySelector('td') && r.children.length > 1);
+        rows.sort((a, b) => { const x = val(a.children[i]), y = val(b.children[i]);
+          const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+          return dir === 'asc' ? c : -c; });
+        const parent = rows[0] ? rows[0].parentNode : null;
+        rows.forEach((r) => parent.appendChild(r));
+      };
+    });
+  });
+}
+
 const reloadAdmin = async () => { await refreshBoot(); S.fixtures = null; render(); };
 
 async function admOverview(el) {
@@ -2234,16 +2270,20 @@ async function admFixtures(el) {
 }
 
 async function admPlayers(el) {
-  const f = S.admPF || (S.admPF = { club: String(S.boot.clubs[0]?.id || ''), q: '' });
-  const list = S.boot.players.filter((p) => (!f.club || p.club_id === Number(f.club)) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())))
+  const f = S.admPF || (S.admPF = { club: '', pos: '', status: '', q: '' });
+  const list = S.boot.players.filter((p) => (!f.club || p.club_id === Number(f.club)) && (!f.pos || p.position === f.pos) && (!f.status || p.status === f.status) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())))
     .sort((a, b) => POS_ORDER[a.position] - POS_ORDER[b.position] || b.price - a.price);
   el.innerHTML = `<div class="card"><div class="card-head"><h2>Players (${list.length})</h2><div class="inline"><button class="btn sm" id="addP">Add player</button><button class="btn sm ghost" id="imp">Import CSV</button></div></div>
-    <div class="inline" style="flex-wrap:nowrap"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><input id="q" placeholder="Search" value="${esc(f.q)}" style="flex:1"></div></div>
+    <div class="inline adm-filters"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><select id="pos" style="flex:1"><option value="">All positions</option>${['GK', 'DEF', 'MID', 'FWD'].map((x) => `<option ${f.pos === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <select id="st" style="flex:1"><option value="">Any status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(k === 'a' ? 'Available' : v)}</option>`).join('')}</select></div>
+    <input id="q" placeholder="Search player name" value="${esc(f.q)}" style="margin-top:.5rem"></div>
     <div class="card flush"><div class="table-wrap"><table><tr><th>Player</th><th>Club</th><th class="num">Price</th><th>Status</th><th class="num">Pts</th><th class="num">Sel %</th><th></th></tr>
     ${list.map((p) => `<tr><td><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}</td><td>${esc(C(p.club_id).short_name)}</td><td class="num">${money(p.price)}</td>
       <td>${p.status === 'a' ? '<span class="pill green">Available</span>' : `<span class="pill ${p.status === 'd' ? 'amber' : 'red'}">${STATUS[p.status]}</span>`}</td><td class="num">${p.total_points}</td><td class="num">${p.selected_by}</td>
       <td><button class="btn sm ghost" data-edit="${p.id}">Edit</button></td></tr>`).join('')}</table></div></div>`;
   document.getElementById('club').onchange = (e) => { f.club = e.target.value; admPlayers(el); };
+  document.getElementById('pos').onchange = (e) => { f.pos = e.target.value; admPlayers(el); };
+  document.getElementById('st').onchange = (e) => { f.status = e.target.value; admPlayers(el); };
   document.getElementById('q').onchange = (e) => { f.q = e.target.value; admPlayers(el); };
   document.getElementById('addP').onclick = () => playerForm(null, el);
   el.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => playerForm(P(Number(b.dataset.edit)), el));

@@ -641,3 +641,9 @@ body.adm-mode .topbar { border-bottom: 3px solid #f5a623; }
 .adm-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .adm-top h1 { margin-top: 0; }
 .right { text-align: right; }
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { color: #fff; }
+th.sortable::after { content: " ↕"; opacity: .35; font-size: .8em; }
+th.sortable[data-dir="asc"]::after { content: " ▲"; opacity: 1; }
+th.sortable[data-dir="desc"]::after { content: " ▼"; opacity: 1; }
+.adm-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
