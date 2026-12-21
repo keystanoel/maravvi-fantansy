@@ -133,7 +133,7 @@ const ICONS = {
 const SECTION = {
   '': '', fantasy: 'fantasy', team: 'fantasy', transfers: 'fantasy', points: 'fantasy', leagues: 'fantasy', league: 'fantasy', history: 'fantasy', create: 'fantasy', fdr: 'fantasy',
   season: 'season', table: 'season', fixtures: 'season', results: 'season', match: 'season',
-  stats: 'season', seasons: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', wrapped: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '',
+  stats: 'season', seasons: 'season', explore: 'season', about: 'fantasy', prices: 'fantasy', wrapped: 'fantasy', more: 'fantasy', rules: 'fantasy', profile: 'fantasy', admin: 'fantasy', login: 'fantasy', register: 'fantasy', news: '', reveals: '',
 };
 
 function renderChrome() {
@@ -151,7 +151,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, join: pageJoin, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, reveals: pageReveals, join: pageJoin, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -288,6 +288,93 @@ function pageReset(token) {
 }
 
 /* ======================= Home ======================= */
+/* ======================= Price reveals (flyers) ======================= */
+const POS_FULL = { GK: 'Goalkeeper', DEF: 'Defender', MID: 'Midfielder', FWD: 'Forward' };
+const revealed = () => { try { return new Set(JSON.parse(localStorage.getItem('mf_reveals') || '[]')); } catch { return new Set(); } };
+function markRevealed(ids) { const r = revealed(); ids.forEach((i) => r.add(i)); try { localStorage.setItem('mf_reveals', JSON.stringify([...r])); } catch { /* */ } }
+const topPlayers = (n = 12) => [...S.boot.players].sort((a, b) => b.price - a.price || b.total_points - a.total_points || a.name.localeCompare(b.name)).slice(0, n);
+function flyer(p, open = false, cls = '') {
+  const c = C(p.club_id); const parts = p.name.split(' '); const last = parts.pop(); const first = parts.join(' ');
+  const show = open || revealed().has(p.id);
+  return `<div class="flyer ${cls} ${show ? 'shown' : ''}" data-flyer="${p.id}" style="--c1:${c.color};--c2:${c.color2}">
+    <div class="fl-top"><img src="/img/logo-128.png" alt=""><span>PRICE REVEAL</span></div>
+    <div class="fl-shirt">${shirt(c, p.position === 'GK')}</div>
+    <div class="fl-name">${first ? `<small>${esc(first)}</small>` : ''}<b>${esc(last)}</b></div>
+    <div class="fl-meta">${esc(c.name)} · ${POS_FULL[p.position]}</div>
+    <div class="fl-price"><span class="fl-real">K${p.price.toFixed(1)}m</span><span class="fl-hide">K ?.?m<small>Tap to reveal</small></span></div>
+  </div>`;
+}
+function bindFlyers(root) {
+  root.querySelectorAll('[data-flyer]').forEach((el) => el.onclick = () => {
+    const id = Number(el.dataset.flyer);
+    if (!el.classList.contains('shown')) { el.classList.add('shown', 'pop'); markRevealed([id]); return; }
+    flyerModal(S.boot.players.find((x) => x.id === id));
+  });
+}
+function revealsRow() {
+  if (!S.boot || !S.boot.players.length) return '';
+  return `<div class="sec-h">Price reveals 💰 <a href="#/reveals">All players →</a></div><div class="fl-row">${topPlayers().map((p) => flyer(p)).join('')}</div>`;
+}
+function flyerModal(p) {
+  const m = modal(`<div class="fl-modal">${flyer(p, true, 'big')}
+    <div class="inline" style="justify-content:center;margin-top:1rem"><button class="btn" id="flShare">Share flyer</button><button class="btn ghost" id="flPlayer">Player details</button></div></div>`);
+  m.el.querySelector('#flPlayer').onclick = () => { m.close(); showPlayer(p.id); };
+  m.el.querySelector('#flShare').onclick = async () => {
+    try {
+      const blob = await flyerImage(p); const file = new File([blob], `${p.name.replace(/[^A-Za-z0-9]+/g, '-')}-price.png`, { type: 'image/png' });
+      const text = `${p.name} (${C(p.club_id).name}) is priced at K${p.price.toFixed(1)}m on Maravvi Fantasy. ${location.origin}`;
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text }); return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Flyer downloaded.', 'ok');
+    } catch (x) { if (x && x.name !== 'AbortError') toast('Could not create the flyer image.', 'err'); }
+  };
+}
+// 1080×1350 PNG of a flyer for sharing on WhatsApp / social media
+async function flyerImage(p) {
+  const c = C(p.club_id); const W = 1080, H = 1350;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  const load = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, c.color); bg.addColorStop(1, '#071226');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  g.globalAlpha = .12; g.fillStyle = c.color2; g.beginPath(); g.arc(W * .85, H * .2, 420, 0, 7); g.fill(); g.beginPath(); g.arc(W * .05, H * .95, 300, 0, 7); g.fill(); g.globalAlpha = 1;
+  const logo = await load('/img/logo-128.png'); g.drawImage(logo, 70, 70, 96, 96);
+  g.fillStyle = '#fff'; g.font = '800 40px system-ui, sans-serif'; g.fillText('MARAVVI FANTASY', 190, 115);
+  g.font = '600 30px system-ui, sans-serif'; g.globalAlpha = .8; g.fillText('FDH Bank Premiership', 190, 156); g.globalAlpha = 1;
+  g.fillStyle = '#f5a623'; g.beginPath(); g.roundRect(70, 220, 360, 70, 35); g.fill();
+  g.fillStyle = '#1a1200'; g.font = '900 36px system-ui, sans-serif'; g.fillText('PRICE REVEAL', 103, 268);
+  const svg = shirt(c, p.position === 'GK').replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="600" ');
+  const sh = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`); g.drawImage(sh, 220, 310, 640, 600);
+  const parts = p.name.split(' '); const last = parts.pop(); const first = parts.join(' ');
+  g.textAlign = 'center'; g.fillStyle = '#fff';
+  if (first) { g.font = '600 52px system-ui, sans-serif'; g.fillText(first, W / 2, 985); }
+  let fs = 110; g.font = `900 ${fs}px system-ui, sans-serif`; while (g.measureText(last.toUpperCase()).width > W - 140 && fs > 50) { fs -= 6; g.font = `900 ${fs}px system-ui, sans-serif`; }
+  g.fillText(last.toUpperCase(), W / 2, 1090);
+  g.font = '600 40px system-ui, sans-serif'; g.globalAlpha = .85; g.fillText(`${c.name} · ${POS_FULL[p.position]}`, W / 2, 1150); g.globalAlpha = 1;
+  g.fillStyle = '#fff'; g.beginPath(); g.roundRect(W / 2 - 230, 1185, 460, 120, 60); g.fill();
+  g.fillStyle = '#0e4d4a'; g.font = '900 84px system-ui, sans-serif'; g.fillText(`K${p.price.toFixed(1)}m`, W / 2, 1275);
+  return new Promise((ok) => cv.toBlob(ok, 'image/png'));
+}
+
+async function pageReveals() {
+  const f = S.revF || (S.revF = { pos: '', club: '', q: '' });
+  const list = S.boot.players.filter((p) => (!f.pos || p.position === f.pos) && (!f.club || p.club_id === Number(f.club)) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())))
+    .sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
+  const left = list.filter((p) => !revealed().has(p.id)).length;
+  $app.innerHTML = `${pageHead('Price reveals', '#/')}
+    <p class="muted small">Every player's Maravvi Fantasy price. Tap a flyer to reveal the price, tap again to share it.</p>
+    <div class="card"><div class="rv-chips">${[['', 'All'], ['GK', 'GK'], ['DEF', 'DEF'], ['MID', 'MID'], ['FWD', 'FWD']].map(([k, l]) => `<button class="rv-chip ${f.pos === k ? 'on' : ''}" data-pos="${k}">${l}</button>`).join('')}</div>
+      <div class="inline" style="margin-top:.6rem"><select id="rvClub" style="flex:1;min-width:0"><option value="">All clubs</option>${[...S.boot.clubs].sort((a, b) => a.name.localeCompare(b.name)).map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <input id="rvQ" placeholder="Search player" value="${esc(f.q)}" style="flex:1;min-width:0"></div>
+      <div class="inline" style="margin-top:.6rem;justify-content:space-between"><span class="small muted" id="rvCount">${list.length} players · ${left} still hidden</span>${left ? '<button class="btn sm" id="rvAll">Reveal all</button>' : ''}</div></div>
+    <div class="fl-grid">${list.map((p) => flyer(p)).join('') || '<div class="card muted">No players match.</div>'}</div>`;
+  bindFlyers($app);
+  $app.querySelectorAll('[data-pos]').forEach((b) => b.onclick = () => { f.pos = b.dataset.pos; pageReveals(); });
+  document.getElementById('rvClub').onchange = (e) => { f.club = e.target.value; pageReveals(); };
+  document.getElementById('rvQ').onchange = (e) => { f.q = e.target.value; pageReveals(); };
+  const all = document.getElementById('rvAll');
+  if (all) all.onclick = () => { markRevealed(list.map((p) => p.id)); $app.querySelectorAll('.flyer').forEach((x, i) => setTimeout(() => x.classList.add('shown', 'pop'), Math.min(i, 40) * 40)); all.remove(); document.getElementById('rvCount').textContent = `${list.length} players · all revealed`; };
+}
+
 async function pageHome() {
   const [fx, news, st] = await Promise.all([api('/fixtures'), api('/news'), playerStats()]);
   S.fixtures = fx;
@@ -372,12 +459,14 @@ async function pageHome() {
     <div class="split">
       <div>${mwCard}
         ${upcoming.length ? `<div class="sec-h">Upcoming matches <a href="#/fixtures/${next.number}">All fixtures →</a></div><div class="mw-card"><div class="mw-list" style="margin:0">${upcoming.slice(0, 4).map(mwRow).join('')}</div></div>` : ''}
+        ${revealsRow()}
         ${hls.length ? `<div class="sec-h">Highlights 🔥</div><div class="hl-row">${hls.map(hlCard).join('')}</div>` : ''}
         <div class="sec-h">Latest league news</div><div class="news-list">${leagueNews.slice(0, 8).map(item).join('') || '<div class="card muted">League news will appear here.</div>'}</div>
         <div class="sec-h">Latest fantasy news</div><div class="news-list">${fantasyNews.slice(0, 8).map(item).join('')}</div>
       </div>
       <div>${deadlineCard}${miniTable()}</div>
     </div>`;
+  bindFlyers($app);
   const more = document.getElementById('mwMore');
   if (more) more.onclick = () => { const r = document.getElementById('mwRest'); r.classList.toggle('hidden'); more.textContent = r.classList.contains('hidden') ? 'Show all matches ⌄' : 'Hide all matches ⌃'; };
   $app.querySelectorAll('[data-fixture]').forEach((el) => el.onclick = () => showFixture(Number(el.dataset.fixture)));

@@ -647,3 +647,30 @@ th.sortable::after { content: " ↕"; opacity: .35; font-size: .8em; }
 th.sortable[data-dir="asc"]::after { content: " ▲"; opacity: 1; }
 th.sortable[data-dir="desc"]::after { content: " ▼"; opacity: 1; }
 .adm-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+/* Price reveal flyers */
+.fl-row { display: grid; grid-auto-flow: column; grid-auto-columns: 168px; gap: .7rem; overflow-x: auto; padding: .2rem .1rem .6rem; scroll-snap-type: x mandatory; }
+.fl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; }
+.flyer { position: relative; scroll-snap-align: start; cursor: pointer; overflow: hidden; border-radius: 16px; padding: .7rem .7rem .8rem; color: #fff; text-align: center;
+  background: radial-gradient(circle at 85% 12%, color-mix(in srgb, var(--c2) 28%, transparent) 0 30%, transparent 31%), linear-gradient(150deg, var(--c1) 0%, #071226 88%);
+  box-shadow: 0 6px 18px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); transition: transform .15s; user-select: none; }
+.flyer:active { transform: scale(.97); }
+.fl-top { display: flex; align-items: center; gap: .35rem; font-size: .58rem; font-weight: 900; letter-spacing: .12em; }
+.fl-top img { width: 20px; height: 20px; border-radius: 5px; }
+.fl-top span { background: #f5a623; color: #1a1200; border-radius: 99px; padding: .12rem .45rem; }
+.fl-shirt svg { width: 72%; height: auto; margin: .4rem auto .2rem; display: block; filter: drop-shadow(0 6px 8px rgba(0,0,0,.35)); }
+.fl-name small { display: block; font-size: .72rem; opacity: .85; font-weight: 600; line-height: 1.1; }
+.fl-name b { display: block; font-size: 1.15rem; font-weight: 900; text-transform: uppercase; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-meta { font-size: .66rem; opacity: .8; margin: .2rem 0 .55rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fl-price { background: #fff; color: #0e4d4a; border-radius: 99px; font-weight: 900; font-size: 1.25rem; padding: .3rem .4rem; min-height: 2.2rem; display: flex; align-items: center; justify-content: center; }
+.fl-price .fl-real { display: none; }
+.fl-price .fl-hide { display: flex; flex-direction: column; line-height: 1; letter-spacing: .08em; }
+.fl-price .fl-hide small { font-size: .55rem; letter-spacing: .04em; font-weight: 700; opacity: .7; margin-top: .15rem; }
+.flyer.shown .fl-real { display: inline; } .flyer.shown .fl-hide { display: none; }
+.flyer.pop .fl-price { animation: flpop .6s cubic-bezier(.2,1.6,.4,1); }
+@keyframes flpop { 0% { transform: rotateX(90deg) scale(.6); } 100% { transform: none; } }
+.flyer.big { max-width: 320px; margin: 0 auto; padding: 1.1rem 1.1rem 1.2rem; }
+.flyer.big .fl-name b { font-size: 1.8rem; } .flyer.big .fl-name small { font-size: 1rem; } .flyer.big .fl-meta { font-size: .85rem; } .flyer.big .fl-price { font-size: 1.9rem; min-height: 3.2rem; }
+.flyer.big .fl-top { font-size: .7rem; } .flyer.big .fl-top img { width: 28px; height: 28px; }
+.rv-chips { display: flex; gap: .4rem; flex-wrap: wrap; }
+.rv-chip { border: 1px solid var(--line); background: var(--card2); color: var(--text); border-radius: 99px; padding: .35rem .9rem; font-weight: 700; cursor: pointer; }
+.rv-chip.on { background: #fff; color: #0b1530; }
