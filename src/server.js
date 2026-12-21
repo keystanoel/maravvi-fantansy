@@ -26,6 +26,22 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 const sendIndex = (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); };
 app.get(['/', '/index.html'], sendIndex);
 app.get('/admin', (req, res) => res.redirect('/#/admin'));
+// Shared price-reveal flyer: link preview, then opens that player's flyer in the app
+app.get('/reveal/:id', async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  let title = 'Price reveals — Maravvi Fantasy', desc = 'Every player\'s Maravvi Fantasy price for the FDH Bank Premiership.';
+  try {
+    const r = await require('./db').query('SELECT p.name, p.price, p.position, c.name club FROM players p JOIN clubs c ON c.id=p.club_id WHERE p.id=$1', [id]);
+    if (r.rows[0]) { const p = r.rows[0]; title = `${p.name} — K${Number(p.price).toFixed(1)}m · Price reveal`; desc = `${p.club} ${{ GK: 'goalkeeper', DEF: 'defender', MID: 'midfielder', FWD: 'forward' }[p.position]} on Maravvi Fantasy. Tap to see the flyer.`; }
+  } catch {}
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  res.set('Cache-Control', 'no-cache').type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:site_name" content="Maravvi Fantasy">
+<meta property="og:image" content="https://fantasy.maravvi.com/img/og.png"><meta name="twitter:card" content="summary_large_image"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url=/#/reveals/${id}"><script>location.replace('/#/reveals/${id}')</script></head>
+<body style="background:#0b1530;color:#fff;font-family:sans-serif;padding:2rem"><a style="color:#2fd17a" href="/#/reveals/${id}">Open the flyer</a></body></html>`);
+});
+
 // Short invite link with a link preview (WhatsApp etc.), then opens the join prompt in the app
 app.get('/join/:code', async (req, res) => {
   const code = String(req.params.code).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);

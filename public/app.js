@@ -322,7 +322,7 @@ function flyerModal(p) {
   m.el.querySelector('#flShare').onclick = async () => {
     try {
       const blob = await flyerImage(p); const file = new File([blob], `${p.name.replace(/[^A-Za-z0-9]+/g, '-')}-price.png`, { type: 'image/png' });
-      const text = `${p.name} (${C(p.club_id).name}) is priced at K${p.price.toFixed(1)}m on Maravvi Fantasy. ${location.origin}`;
+      const text = `${p.name} (${C(p.club_id).name}) is priced at K${p.price.toFixed(1)}m on Maravvi Fantasy. See the flyer: ${location.origin}/reveal/${p.id}`;
       if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text }); return; }
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast('Flyer downloaded.', 'ok');
@@ -355,7 +355,7 @@ async function flyerImage(p) {
   return new Promise((ok) => cv.toBlob(ok, 'image/png'));
 }
 
-async function pageReveals() {
+async function pageReveals(openId) {
   const f = S.revF || (S.revF = { pos: '', club: '', q: '' });
   const list = S.boot.players.filter((p) => (!f.pos || p.position === f.pos) && (!f.club || p.club_id === Number(f.club)) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())))
     .sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
@@ -371,6 +371,12 @@ async function pageReveals() {
   $app.querySelectorAll('[data-pos]').forEach((b) => b.onclick = () => { f.pos = b.dataset.pos; pageReveals(); });
   document.getElementById('rvClub').onchange = (e) => { f.club = e.target.value; pageReveals(); };
   document.getElementById('rvQ').onchange = (e) => { f.q = e.target.value; pageReveals(); };
+  // Opened from a shared link: show that player's flyer, revealed
+  if (openId) {
+    const p = S.boot.players.find((x) => x.id === Number(openId));
+    if (p) { markRevealed([p.id]); const card = $app.querySelector(`[data-flyer="${p.id}"]`); if (card) card.classList.add('shown'); flyerModal(p); }
+    history.replaceState(null, '', '#/reveals');
+  }
   const all = document.getElementById('rvAll');
   if (all) all.onclick = () => { markRevealed(list.map((p) => p.id)); $app.querySelectorAll('.flyer').forEach((x, i) => setTimeout(() => x.classList.add('shown', 'pop'), Math.min(i, 40) * 40)); all.remove(); document.getElementById('rvCount').textContent = `${list.length} players · all revealed`; };
 }
