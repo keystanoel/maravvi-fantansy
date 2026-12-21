@@ -1257,7 +1257,7 @@ async function overallOverview() {
 const JOIN_KEY = 'mf_join';
 function pendingJoin() { try { return localStorage.getItem(JOIN_KEY); } catch { return null; } }
 function setPendingJoin(c) { try { c ? localStorage.setItem(JOIN_KEY, c) : localStorage.removeItem(JOIN_KEY); } catch {} }
-function afterAuthRoute() { const c = pendingJoin(); return c ? `#/join/${c}` : (S.team && S.team.entry ? '#/' : '#/create'); }
+function afterAuthRoute() { const c = pendingJoin(); return c ? `#/join/${c}` : (S.team && S.team.entry ? '#/fantasy' : '#/create'); }
 
 async function pageJoin(code) {
   code = String(code || '').toUpperCase();
@@ -1960,24 +1960,31 @@ function sortableTables(root) {
     const d = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(t); if (d) return Number(`${d[3]}${d[2]}${d[1]}`);
     return t.toLowerCase();
   };
-  root.querySelectorAll('table:not([data-sorted])').forEach((tbl) => {
+  if (!S.admSort) { try { S.admSort = JSON.parse(localStorage.getItem('mf_adm_sort')) || {}; } catch { S.admSort = {}; } }
+  root.querySelectorAll('table').forEach((tbl, ti) => {
+    if (tbl.dataset.sorted) return;
     tbl.dataset.sorted = '1';
     const head = tbl.querySelector('tr'); if (!head || !head.querySelector('th')) return;
-    [...head.children].forEach((th, i) => {
-      if (!th.textContent.trim()) return;
-      th.classList.add('sortable');
-      th.onclick = () => {
-        const dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
+    const key = `${(location.hash.split('/')[2] || 'overview')}:${ti}`;
+    const apply = (th, i, dir, save) => {
         head.querySelectorAll('th').forEach((h) => { delete h.dataset.dir; });
         th.dataset.dir = dir;
+        if (save) { S.admSort[key] = { col: th.textContent.trim(), dir }; try { localStorage.setItem('mf_adm_sort', JSON.stringify(S.admSort)); } catch { /* */ } }
         const rows = [...tbl.querySelectorAll('tr')].filter((r) => r !== head && r.querySelector('td') && r.children.length > 1);
         rows.sort((a, b) => { const x = val(a.children[i]), y = val(b.children[i]);
           const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
           return dir === 'asc' ? c : -c; });
-        const parent = rows[0] ? rows[0].parentNode : null;
-        rows.forEach((r) => parent.appendChild(r));
-      };
+        if (rows.length) rows.forEach((r) => rows[0].parentNode.appendChild(r));
+    };
+    const ths = [...head.children];
+    ths.forEach((th, i) => {
+      if (!th.textContent.trim()) return;
+      th.classList.add('sortable');
+      th.onclick = () => apply(th, i, th.dataset.dir === 'asc' ? 'desc' : 'asc', true);
     });
+    // Keep the heading sort the admin picked when filters change or the tab reloads
+    const saved = S.admSort[key];
+    if (saved) { const i = ths.findIndex((t) => t.textContent.trim() === saved.col); if (i >= 0) apply(ths[i], i, saved.dir, false); }
   });
 }
 
@@ -2270,15 +2277,17 @@ async function admFixtures(el) {
 }
 
 async function admPlayers(el) {
+  if (!S.admPF) { try { S.admPF = JSON.parse(localStorage.getItem('mf_adm_pf')) || null; } catch { /* none */ } }
   const f = S.admPF || (S.admPF = { club: '', pos: '', status: '', q: '' });
+  try { localStorage.setItem('mf_adm_pf', JSON.stringify(f)); } catch { /* private mode */ }
   const list = S.boot.players.filter((p) => (!f.club || p.club_id === Number(f.club)) && (!f.pos || p.position === f.pos) && (!f.status || p.status === f.status) && (!f.q || p.name.toLowerCase().includes(f.q.toLowerCase())))
-    .sort((a, b) => POS_ORDER[a.position] - POS_ORDER[b.position] || b.price - a.price);
+    .sort((a, b) => a.name.localeCompare(b.name));
   el.innerHTML = `<div class="card"><div class="card-head"><h2>Players (${list.length})</h2><div class="inline"><button class="btn sm" id="addP">Add player</button><button class="btn sm ghost" id="imp">Import CSV</button></div></div>
     <div class="inline adm-filters"><select id="club" style="flex:1"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><select id="pos" style="flex:1"><option value="">All positions</option>${['GK', 'DEF', 'MID', 'FWD'].map((x) => `<option ${f.pos === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <select id="st" style="flex:1"><option value="">Any status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(k === 'a' ? 'Available' : v)}</option>`).join('')}</select></div>
     <input id="q" placeholder="Search player name" value="${esc(f.q)}" style="margin-top:.5rem"></div>
     <div class="card flush"><div class="table-wrap"><table><tr><th>Player</th><th>Club</th><th class="num">Price</th><th>Status</th><th class="num">Pts</th><th class="num">Sel %</th><th></th></tr>
-    ${list.map((p) => `<tr><td><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}</td><td>${esc(C(p.club_id).short_name)}</td><td class="num">${money(p.price)}</td>
+    ${list.map((p) => `<tr><td data-sort="${esc(p.name)}"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}</td><td>${esc(C(p.club_id).short_name)}</td><td class="num">${money(p.price)}</td>
       <td>${p.status === 'a' ? '<span class="pill green">Available</span>' : `<span class="pill ${p.status === 'd' ? 'amber' : 'red'}">${STATUS[p.status]}</span>`}</td><td class="num">${p.total_points}</td><td class="num">${p.selected_by}</td>
       <td><button class="btn sm ghost" data-edit="${p.id}">Edit</button></td></tr>`).join('')}</table></div></div>`;
   document.getElementById('club').onchange = (e) => { f.club = e.target.value; admPlayers(el); };
