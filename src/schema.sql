@@ -244,3 +244,4 @@ ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating_locked BOOLEAN NOT NULL DEFAUL
 -- Why a player is out/doubtful (shown with their next match in daily news); benched for a gameweek
 ALTER TABLE players ADD COLUMN IF NOT EXISTS reason TEXT;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS bench_gw INT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS status_until TIMESTAMPTZ; -- hourly team-news status ends at this time

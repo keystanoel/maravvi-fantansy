@@ -2093,8 +2093,8 @@ async function pageSeasons(idArg) {
 async function admNews(el, editId) {
   const list = await api('/news');
   const ed = list.find((n) => n.id === editId);
-  el.innerHTML = `<div class="card"><div class="card-head"><h2>Daily team news</h2><button class="btn sm ghost" id="tnNow">Publish today's team news now</button></div>
-      <p class="small muted">Every morning at 07:00 a Team news article is published with each club's injured, doubtful, out and benched players and their next match difficulty. Every player's news line is refreshed at the same time.</p></div>
+  el.innerHTML = `<div class="card"><div class="card-head"><h2>Daily team news</h2><button class="btn sm ghost" id="tnNow">Update team news now</button></div>
+      <p class="small muted">Every hour about 0.5% of available players pick up a status (doubtful, injured, suspended, not in squad or benched) and others recover. The Team news article is then rewritten with each club's out, doubtful and benched players and their next match difficulty, and every player's news line is refreshed.</p></div>
     <div class="card"><h2>${ed ? 'Edit article' : 'Publish news'}</h2><form id="nf">
       <label>Section</label><select name="category">${[['league', 'League news'], ['fantasy', 'Fantasy news'], ['highlight', 'Highlight (video)']].map(([k, l]) => `<option value="${k}" ${(ed?.category || 'league') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label>Title</label><input name="title" required maxlength="140" value="${esc(ed?.title || '')}">
@@ -2317,7 +2317,7 @@ function playerForm(p, el) {
     <div class="grid g2"><div><label>Reason</label><input name="news" value="${esc(p?.reason || '')}" placeholder="e.g. Hamstring strain"></div>
       <div><label>Chance of playing (doubtful)</label><select name="chance">${['', 25, 50, 75].map((x) => `<option value="${x}" ${String(p?.chance ?? '') === String(x) ? 'selected' : ''}>${x === '' ? '–' : x + '%'}</option>`).join('')}</select></div></div>
     ${p?.news ? `<p class="tiny muted">Today's news: ${esc(p.news)}</p>` : ''}
-    <p class="tiny muted">Player news is written automatically every day from the status, reason and the next match difficulty.</p>
+    <p class="tiny muted">Player news is rewritten automatically every hour from the status, reason and the next match difficulty.</p>
     <div class="err"></div><div class="inline" style="margin-top:1rem"><button class="btn" type="submit">Save</button>${p ? '<button class="btn red" type="button" id="delP">Delete</button>' : ''}</div></form>`);
   m.el.querySelector('#pf').onsubmit = async (e) => {
     e.preventDefault();

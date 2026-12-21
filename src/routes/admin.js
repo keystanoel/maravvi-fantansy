@@ -285,7 +285,7 @@ function simulateSide(players, goalsFor, goalsAgainst) {
 
 const INJURIES = ['Hamstring injury', 'Ankle injury', 'Knee injury', 'Groin strain', 'Calf strain', 'Thigh injury', 'Back problem', 'Illness', 'Concussion', 'Shoulder injury'];
 /** After simulated matches: a few players pick up knocks (injured or doubtful). */
-const simulateKnocks = (gw) => require('../teamnews').simulateKnocks(gw);
+const simulateKnocks = async () => ({}); // knocks now happen hourly (teamnews.hourlyUpdate)
 
 async function simulateGameweek(gwId) {
   const gw = (await query('SELECT * FROM gameweeks WHERE id=$1', [gwId])).rows[0];

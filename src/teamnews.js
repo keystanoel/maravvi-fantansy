@@ -65,11 +65,12 @@ const diffWord = (r) => ['', 'very easy', 'easy', 'medium', 'hard', 'very hard']
 function playerLine(p, nx) {
   const m = nx ? `vs ${nx.label}, ${nx.day} · difficulty ${nx.rating}/5 (${diffWord(nx.rating)})` : 'no match scheduled';
   const why = p.reason ? `${p.reason} — ` : '';
+  const until = p.status_until ? new Date(new Date(p.status_until).getTime() + TZ_MS).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }) : null;
   switch (p.status) {
-    case 'i': return `${why}injured${p.return_gw ? `, expected back Gameweek ${p.return_gw}` : ''}. Misses next match ${m}.`;
+    case 'i': return `${why}injured${until ? `, expected back ${until}` : p.return_gw ? `, expected back Gameweek ${p.return_gw}` : ''}. Misses next match ${m}.`;
     case 'd': return `${why}doubtful, ${p.chance ?? 50}% chance of playing next match ${m}.`;
-    case 's': return `Suspended for the next match ${m}${p.return_gw ? `. Back for Gameweek ${p.return_gw}` : ''}.`;
-    case 'u': return `${p.reason || 'Not in the squad'}${p.return_gw ? ` — out until Gameweek ${p.return_gw}` : ''}. Misses next match ${m}.`;
+    case 's': return `${p.reason ? `${p.reason} — s` : 'S'}uspended for the next match ${m}${until ? `. Back ${until}` : p.return_gw ? `. Back for Gameweek ${p.return_gw}` : ''}.`;
+    case 'u': return `${p.reason || 'Not in the squad'}${until ? ` — out until ${until}` : p.return_gw ? ` — out until Gameweek ${p.return_gw}` : ''}. Misses next match ${m}.`;
     default:
       if (nx && p.bench_gw && p.bench_gw === nx.gw) return `Fit but expected on the bench for next match ${m}.`;
       return `Ready for next match ${m}.`;
@@ -79,7 +80,7 @@ function playerLine(p, nx) {
 /** Update every player's news line with their status and next match difficulty. */
 async function refreshPlayerNews() {
   const { next } = await nextFixtures();
-  const players = (await query('SELECT id, club_id, status, chance, return_gw, reason, bench_gw FROM players')).rows;
+  const players = (await query('SELECT id, club_id, status, chance, return_gw, reason, bench_gw, status_until FROM players')).rows;
   const vals = []; const params = [];
   players.forEach((p, i) => { vals.push(`($${i * 2 + 1}::int, $${i * 2 + 2}::text)`); params.push(p.id, playerLine(p, next[p.club_id])); });
   if (vals.length) await query(`UPDATE players p SET news=v.n FROM (VALUES ${vals.join(',')}) AS v(id, n) WHERE p.id=v.id`, params);
@@ -88,8 +89,9 @@ async function refreshPlayerNews() {
 
 /** One "Team news" article a day, plus fresh news on every player. */
 async function publishDailyNews({ force = false } = {}) {
-  const today = malawiDate();
-  if (!force && (await getSetting('team_news_date')) === today) return null;
+  const now = new Date(Date.now() + TZ_MS);
+  const hourKey = now.toISOString().slice(0, 13); // one update per hour
+  if (!force && (await getSetting('team_news_hour')) === hourKey) return null;
   const hasClubs = (await query('SELECT COUNT(*)::int n FROM clubs')).rows[0].n;
   if (!hasClubs) return null;
   await refreshPlayerNews();
@@ -112,12 +114,12 @@ async function publishDailyNews({ force = false } = {}) {
   }
   const outN = players.filter((p) => ['i', 's', 'u'].includes(p.status)).length;
   const dN = players.filter((p) => p.status === 'd').length;
-  const title = `Team news, ${new Date(Date.now() + TZ_MS).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })}`;
+  const title = `Team news, ${now.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })}, ${String(now.getUTCHours()).padStart(2, '0')}:00`;
   const body = `${players.length - outN - dN} players are ready for their next match, ${dN} doubtful and ${outN} out. Club by club, with each club's next opponent and how hard that match is (1 easy – 5 hard):\n\n${lines.join('\n\n')}`;
-  await query("DELETE FROM news WHERE category='fantasy' AND title LIKE 'Team news, %' AND created_at < NOW() - INTERVAL '14 days'");
-  await query('DELETE FROM news WHERE title=$1', [title]);
+  // Keep only the latest team news article (it is rewritten every hour)
+  await query("DELETE FROM news WHERE category='fantasy' AND title LIKE 'Team news, %'");
   await query("INSERT INTO news (title, body, category) VALUES ($1,$2,'fantasy')", [title, body]);
-  await setSetting('team_news_date', today);
+  await setSetting('team_news_hour', hourKey);
   return { title };
 }
 
@@ -148,13 +150,43 @@ async function simulateKnocks(gw) {
   return res;
 }
 
+/* Every hour 0.5% of available players pick up a new status; timed statuses then expire. */
+const HOURLY_RATE = 0.005;
+const HOURLY_MIX = [['d', 35], ['i', 25], ['u', 15], ['b', 15], ['s', 10]]; // doubtful, injured, out, benched, suspended (weights)
+const SUSPEND_REASONS = ['Club disciplinary suspension', 'Accumulated yellow cards', 'Suspended after a disciplinary hearing'];
+const hrs = (h) => new Date(Date.now() + h * 3600000);
+function pickMix() { let r = Math.random() * 100; for (const [k, w] of HOURLY_MIX) { if ((r -= w) < 0) return k; } return 'd'; }
+
+async function hourlyUpdate() {
+  // 1) Timed statuses that have run out
+  const back = await query(`UPDATE players SET status='a', chance=NULL, reason=NULL, return_gw=NULL, status_until=NULL
+    WHERE status_until IS NOT NULL AND status_until <= NOW() AND status IN ('d','i','u','s') RETURNING id`);
+  await query('UPDATE players SET bench_gw=NULL, status_until=NULL WHERE bench_gw IS NOT NULL AND status=\'a\' AND status_until IS NOT NULL AND status_until <= NOW()');
+  // 2) New knocks only while there are matches to come
+  const nextGw = (await query('SELECT g.number FROM fixtures f JOIN gameweeks g ON g.id=f.gameweek_id WHERE NOT f.finished AND f.kickoff > NOW() ORDER BY f.kickoff LIMIT 1')).rows[0];
+  const res = { recovered: back.rowCount, d: 0, i: 0, u: 0, b: 0, s: 0 };
+  if (nextGw) {
+    const pool = (await query("SELECT id FROM players WHERE status='a' AND bench_gw IS NULL ORDER BY random()")).rows.map((r) => r.id);
+    for (const id of pool.slice(0, howMany(pool.length, HOURLY_RATE))) {
+      const k = pickMix(); res[k]++;
+      if (k === 'd') await query("UPDATE players SET status='d', chance=$1, reason=$2, status_until=$3 WHERE id=$4", [pick([25, 50, 75]), pick(INJURIES), hrs(6 + Math.random() * 18), id]);
+      else if (k === 'i') await query("UPDATE players SET status='i', chance=0, reason=$1, status_until=$2 WHERE id=$3", [pick(INJURIES), hrs(24 + Math.random() * 48), id]);
+      else if (k === 'u') await query("UPDATE players SET status='u', chance=0, reason=$1, status_until=$2 WHERE id=$3", [pick(OUT_REASONS), hrs(6 + Math.random() * 18), id]);
+      else if (k === 's') await query("UPDATE players SET status='s', chance=0, reason=$1, status_until=$2 WHERE id=$3", [pick(SUSPEND_REASONS), hrs(24 + Math.random() * 24), id]);
+      else await query('UPDATE players SET bench_gw=$1, status_until=$2 WHERE id=$3', [nextGw.number, hrs(24), id]);
+    }
+  }
+  return res;
+}
+
 /** Runs every minute: re-rate clubs after each finished gameweek; publish team news once a day (from 07:00). */
 async function maintain() {
   const last = (await query('SELECT id FROM gameweeks WHERE is_finished ORDER BY number DESC LIMIT 1')).rows[0];
   const key = last ? last.id : 0;
   if ((await getSetting('rated_gw')) !== key) { await rateClubs(); await refreshPlayerNews(); await setSetting('rated_gw', key); }
-  const hour = new Date(Date.now() + TZ_MS).getUTCHours();
-  if (hour >= 7) await publishDailyNews();
+  // Every hour: new knocks / recoveries, then fresh player news and the Team news article
+  const hourKey = new Date(Date.now() + TZ_MS).toISOString().slice(0, 13);
+  if ((await getSetting('team_news_hour')) !== hourKey) { await hourlyUpdate(); await publishDailyNews(); }
 }
 
-module.exports = { maintain, rateClubs, refreshPlayerNews, publishDailyNews, simulateKnocks, malawiDate, RATES };
+module.exports = { maintain, hourlyUpdate, rateClubs, refreshPlayerNews, publishDailyNews, simulateKnocks, malawiDate, RATES };
