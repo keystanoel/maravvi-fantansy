@@ -34,7 +34,7 @@ app.get('/join/:code', async (req, res) => {
   const title = `Join “${esc(name)}” on Maravvi Fantasy`;
   res.set('Cache-Control', 'no-cache').type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <meta property="og:title" content="${title}"><meta property="og:description" content="Fantasy football for the FDH Bank Premiership. League code ${code}. Tap to join.">
-<meta property="og:site_name" content="Maravvi Fantasy"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:site_name" content="Maravvi Fantasy"><meta property="og:image" content="https://fantasy.maravvi.com/img/og.png"><meta name="twitter:card" content="summary_large_image"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="0;url=/#/join/${code}"><script>location.replace('/#/join/${code}')</script></head>
 <body style="background:#0b1530;color:#fff;font-family:sans-serif;padding:2rem"><a style="color:#2fd17a" href="/#/join/${code}">Open the invite</a></body></html>`);
 });

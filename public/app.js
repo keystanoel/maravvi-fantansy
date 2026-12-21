@@ -128,7 +128,7 @@ function renderChrome() {
   const sec = SECTION[route] ?? route;
   const items = [['', 'Latest', 'latest'], ['fantasy', 'Fantasy', 'fantasy'], ['season', 'Season', 'season']];
   document.getElementById('topbar').innerHTML = `
-    <a class="brand" href="#/"><span class="logo">M</span><span>Maravvi Fantasy<small>FDH Bank Premiership</small></span></a>
+    <a class="brand" href="#/"><img class="logo-img" src="/img/logo-128.png" alt="Maravvi" width="34" height="34"><span>Maravvi Fantasy<small>FDH Bank Premiership</small></span></a>
     <nav class="nav">${items.map(([r, l]) => `<a href="#/${r}" class="${sec === r ? 'active' : ''}">${l}</a>`).join('')}</nav>
     ${S.me ? `<a class="userchip" href="#/profile">👤 ${esc(S.me.name.split(' ')[0])}</a>` : '<a class="userchip" href="#/login">Log in</a>'}`;
   const bn = document.getElementById('bottomnav');
@@ -178,7 +178,7 @@ function pageNotFound() { $app.innerHTML = '<div class="card empty-state"><h2>Pa
 
 /* ======================= Auth pages ======================= */
 function authShell(title, sub, body) {
-  $app.innerHTML = `<div class="auth-wrap"><div class="center"><div class="auth-icon">M</div><h1>${title}</h1><p class="muted">${sub}</p></div><div class="card">${body}</div></div>`;
+  $app.innerHTML = `<div class="auth-wrap"><div class="center"><img class="auth-logo" src="/img/logo-128.png" alt="Maravvi"><h1>${title}</h1><p class="muted">${sub}</p></div><div class="card">${body}</div></div>`;
 }
 function bindForm(id, fn) {
   const f = document.getElementById(id);
@@ -1832,7 +1832,7 @@ async function pagePrices(gwArg) {
 function pageAbout() {
   const v = (document.querySelector('meta[name=app-version]') || {}).content || '';
   $app.innerHTML = `<div class="about">
-    <div class="fh-card about-hero"><span class="fh-crest">M</span><div><div class="fh-name">Maravvi Fantasy</div><div>Fantasy football for the FDH Bank Premiership</div></div></div>
+    <div class="fh-card about-hero"><img class="fh-crest-img" src="/img/logo-128.png" alt=""><div><div class="fh-name">Maravvi Fantasy</div><div>Fantasy football for the FDH Bank Premiership</div></div></div>
     <div class="card"><h2>About this app</h2>
       <p>Maravvi Fantasy lets you pick 15 players from Malawi's top flight, choose a captain each gameweek and score points from real match performances. Compete in the overall table and in private leagues with friends.</p>
       <ul class="about-list">
