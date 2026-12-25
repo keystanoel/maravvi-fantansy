@@ -218,7 +218,7 @@ async function googleButton(mode) {
     try {
       const r = await api('/auth/google', { method: 'POST', body: { credential } });
       S.me = r.user; if (r.created) toast(`Welcome, ${S.me.name.split(' ')[0]}! Your account is ready.`, 'ok');
-      await refreshTeam(); renderChrome(); location.hash = afterAuthRoute();
+      await refreshTeam(); goAfterAuth();
     } catch (x) { toast(x.message, 'err'); }
   } });
   box.innerHTML = '<div class="or"><span>or</span></div><div id="gbtn"></div>';
@@ -240,7 +240,7 @@ function pageLogin() {
   bindForm('f', async (d) => {
     S.me = (await api('/auth/login', { method: 'POST', body: d })).user;
     await refreshTeam();
-    location.hash = afterAuthRoute();
+    goAfterAuth();
   });
 }
 
@@ -1348,6 +1348,13 @@ async function overallOverview() {
 const JOIN_KEY = 'mf_join';
 function pendingJoin() { try { return localStorage.getItem(JOIN_KEY); } catch { return null; } }
 function setPendingJoin(c) { try { c ? localStorage.setItem(JOIN_KEY, c) : localStorage.removeItem(JOIN_KEY); } catch {} }
+/** After logging in or signing up: go to the next page, or redraw this one if the address is already there
+ * (the login form also appears on pages such as #/fantasy, and setting the same address changes nothing). */
+function goAfterAuth() {
+  const next = afterAuthRoute();
+  renderChrome();
+  if (location.hash === next) render(); else location.hash = next;
+}
 function afterAuthRoute() { const c = pendingJoin(); return c ? `#/join/${c}` : (S.team && S.team.entry ? '#/fantasy' : '#/create'); }
 
 async function pageJoin(code) {
