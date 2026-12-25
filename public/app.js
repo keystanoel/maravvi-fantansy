@@ -1434,10 +1434,13 @@ function computeTable(fixtures, { includeLive = true } = {}) {
 }
 const formPill = ({ x, f }) => `<span class="form ${x}" title="${esc(C(f.home_club_id).short_name)} ${f.home_score}-${f.away_score} ${esc(C(f.away_club_id).short_name)}">${x}</span>`;
 
+// Top 3 qualify for CAF competitions, bottom 3 are relegated. Counted from the whole league, so a shortened table
+// (the home page shows the top 8) doesn't mark its last rows as relegation.
+const CAF_PLACES = 3, RELEGATED = 3;
 function tableHTML(list, { compact = false, highlight = [] } = {}) {
-  const n = list.length;
+  const n = S.fixtures && S.fixtures.length ? new Set(S.fixtures.flatMap((f) => [f.home_club_id, f.away_club_id])).size : list.length;
   return `<div class="table-wrap"><table class="logtable"><tr><th class="num">#</th><th>Club</th><th class="num">P</th>${compact ? '' : '<th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">GF</th><th class="num">GA</th>'}<th class="num">GD</th><th class="num">Pts</th>${compact ? '' : '<th>Form</th>'}</tr>
-    ${list.map((r) => `<tr class="click ${highlight.includes(r.club.id) ? 'me' : ''} ${r.pos === 1 ? 'zone-top' : r.pos > n - 3 ? 'zone-rel' : ''}" data-href="#/results/club-${r.club.id}">
+    ${list.map((r) => `<tr class="click ${highlight.includes(r.club.id) ? 'me' : ''} ${r.pos <= CAF_PLACES ? 'zone-top' : r.pos > n - RELEGATED ? 'zone-rel' : ''}" data-href="#/results/club-${r.club.id}">
       <td class="num">${r.pos}</td><td><span class="club-dot" style="background:${r.club.color}"></span><b>${esc(compact ? r.club.short_name : r.club.name)}</b></td>
       <td class="num">${r.p}</td>${compact ? '' : `<td class="num">${r.w}</td><td class="num">${r.d}</td><td class="num">${r.l}</td><td class="num">${r.gf}</td><td class="num">${r.ga}</td>`}
       <td class="num">${r.gd > 0 ? '+' : ''}${r.gd}</td><td class="num"><b>${r.pts}</b></td>${compact ? '' : `<td>${r.form.map(formPill).join('')}</td>`}</tr>`).join('')}
@@ -1468,7 +1471,7 @@ async function pageMatches(tab, arg) {
     const played = S.fixtures.filter((f) => f.finished).length;
     body = `<div class="card flush">${tableHTML(list)}</div>
       <p class="tiny muted">${played} of ${S.fixtures.length} matches played. Win 3 pts, draw 1. Sorted by points, then goal difference, then goals scored.
-      <span class="legend top"></span> Champions (CAF Champions League) &nbsp; <span class="legend rel"></span> Relegation. Tap a club to see its results.</p>`;
+      <span class="legend top"></span> Top 3: CAF qualification &nbsp; <span class="legend rel"></span> Bottom 3: relegation. Tap a club to see its results.</p>`;
   } else if (tab === 'results' || clubFilter) {
     const list = S.fixtures.filter((f) => (f.finished || f.started) && (!clubFilter || f.home_club_id === clubFilter || f.away_club_id === clubFilter))
       .sort((a, b) => new Date(b.kickoff) - new Date(a.kickoff));
