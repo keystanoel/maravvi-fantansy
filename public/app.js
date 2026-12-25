@@ -33,7 +33,7 @@ window.shareConfig = {
   brand: 'Maravvi Fantasy', logo: '/img/logo-128.png',
   get background() { return getComputedStyle(document.body).backgroundColor; }, get color() { return getComputedStyle(document.body).color; },
   toast: (m) => toast(m),
-  targets: [{ sel: '.table-wrap' }, { sel: '.pitch-wrap', title: () => {
+  targets: [{ sel: '.table-wrap' }, { sel: '[data-shot]' }, { sel: '.pitch-wrap', title: () => {
     // A manager's own team: named after the team; other pitches (Team of the Week…) use the page heading
     const own = S.me && S.team && S.team.entry && /^#\/(team|fantasy|create|transfers)(\/|$)/.test(location.hash);
     return own ? `${S.team.entry.team_name}${S.team.next ? ` · ${S.team.next.name}` : ''}` : null;
@@ -1732,7 +1732,7 @@ async function pageStats(tab = 'leaders', arg) {
   let body = '';
 
   if (tab === 'leaders') {
-    const card = (title, items, fmt) => `<div class="card"><h3>${title}</h3>${hbars(items, { fmt })}</div>`;
+    const card = (title, items, fmt) => `<div class="card" data-shot data-shot-rows=".hb" data-shot-title="${esc(title.replace(/<[^>]+>/g, ''))}"><h3>${title}</h3>${hbars(items, { fmt })}</div>`;
     body = `<div class="grid g3">
       ${card('Fantasy points', top('total_points'))}
       ${card('Goals', top('goals'))}
@@ -1766,7 +1766,7 @@ async function pageStats(tab = 'leaders', arg) {
     body = `<div class="card"><div class="tabs" style="margin-bottom:.5rem">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((p) => `<button data-pos="${p}" class="${f.pos === p ? 'on' : ''}">${p === 'ALL' ? 'All' : POS_NAME[p]}</button>`).join('')}</div>
       <div class="inline" style="flex-wrap:nowrap"><input id="q" placeholder="Search player" value="${esc(f.q)}" style="flex:2"><select id="club" style="flex:1;min-width:0"><option value="">All clubs</option>${S.boot.clubs.map((c) => `<option value="${c.id}" ${String(c.id) === f.club ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <button class="btn ghost sm" id="csv">Download CSV</button></div></div>
-      <div class="card flush"><div class="table-wrap" style="max-height:70vh"><table><tr><th>Player</th>${cols.map(([k, l]) => `<th class="num" data-sort="${k}" style="cursor:pointer" title="Sort by ${l}">${l}${f.sort === k ? ' ▼' : ''}</th>`).join('')}</tr>
+      <div class="card flush"><div class="table-wrap" data-shot-rows="tr.click" data-shot-title="Player statistics" style="max-height:70vh"><table><tr><th>Player</th>${cols.map(([k, l]) => `<th class="num" data-sort="${k}" style="cursor:pointer" title="Sort by ${l}">${l}${f.sort === k ? ' ▼' : ''}</th>`).join('')}</tr>
       ${list.slice(0, 300).map((p) => `<tr class="click" data-info="${p.id}"><td><span class="pos ${p.position}">${p.position}</span> <b>${esc(p.name)}</b> <span class="tiny muted">${esc(C(p.club_id).short_name)}</span></td>
         ${cols.map(([k]) => `<td class="num">${k === 'price' ? money(p[k]) : p[k]}</td>`).join('')}</tr>`).join('')}</table></div></div>
       <p class="tiny muted">${list.length} players. Tap a column to sort. CS = clean sheets, GC = goals conceded, Sv = saves, PS/PM = penalties saved/missed, OG = own goals.</p>`;
