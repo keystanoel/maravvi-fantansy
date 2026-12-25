@@ -675,3 +675,5 @@ th.sortable[data-dir="desc"]::after { content: " ▼"; opacity: 1; }
 .rv-chips { display: flex; gap: .4rem; flex-wrap: wrap; }
 .rv-chip { border: 1px solid var(--line); background: var(--card2); color: var(--text); border-radius: 99px; padding: .35rem .9rem; font-weight: 700; cursor: pointer; }
 .rv-chip.on { background: #fff; color: #0b1530; }
+
+.logtable .champ { display: inline-block; margin-left: 6px; font: 700 .68rem/1 system-ui; color: #5c3d00; background: linear-gradient(90deg, #f7c948, #f5a623); border-radius: 99px; padding: 3px 7px; vertical-align: 1px; white-space: nowrap; }
