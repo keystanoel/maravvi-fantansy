@@ -33,7 +33,7 @@ window.shareConfig = {
   brand: 'Maravvi Fantasy', logo: '/img/logo-128.png',
   get background() { return getComputedStyle(document.body).backgroundColor; }, get color() { return getComputedStyle(document.body).color; },
   toast: (m) => toast(m),
-  targets: [{ sel: '.table-wrap' }, { sel: '[data-shot]' }, { sel: '.pitch-wrap', title: () => {
+  targets: [{ sel: '.table-wrap', rows: 'tr:has(td)' }, { sel: '[data-shot]' }, { sel: '.pitch-wrap', title: () => {
     // A manager's own team: named after the team; other pitches (Team of the Week…) use the page heading
     const own = S.me && S.team && S.team.entry && /^#\/(team|fantasy|create|transfers)(\/|$)/.test(location.hash);
     return own ? `${S.team.entry.team_name}${S.team.next ? ` · ${S.team.next.name}` : ''}` : null;
