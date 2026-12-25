@@ -320,7 +320,9 @@ async function simulateGameweek(gwId) {
 }
 
 r.post('/gameweeks/:id/simulate', wrap(async (req, res) => {
-  res.json({ ok: true, ...(await simulateGameweek(req.params.id)) });
+  const out = await simulateGameweek(req.params.id);
+  await require('../simdates').moveIntoPast(); // simulated results read as already played
+  res.json({ ok: true, ...out });
 }));
 
 /* ---------- Automatic data feed ---------- */

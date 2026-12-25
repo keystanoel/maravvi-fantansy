@@ -85,5 +85,6 @@ migrate()
   .then(() => app.listen(PORT, () => {
     console.log(`Maravvi Fantasy running on port ${PORT}`);
     require('./feed').startScheduler();
+    require('./simdates').moveIntoPast().catch((e) => console.error('[simulated]', e.message));
   }))
   .catch((err) => { console.error('Database setup failed:', err); process.exit(1); });
