@@ -28,6 +28,22 @@ let lastPing = Date.now();
   if (S.me && lastActive - lastPing > 60000) { lastPing = lastActive; fetch('/api/auth/me', { credentials: 'same-origin', headers: { 'X-Active': '1' } }).catch(() => {}); }
 }, { passive: true, capture: true }));
 
+// Share buttons on every table and team (share.js). A team's link opens that manager's points page, for anyone.
+window.shareConfig = {
+  brand: 'Maravvi Fantasy', logo: '/img/logo-128.png',
+  get background() { return getComputedStyle(document.body).backgroundColor; }, get color() { return getComputedStyle(document.body).color; },
+  toast: (m) => toast(m),
+  targets: [{ sel: '.table-wrap' }, { sel: '.pitch-wrap', title: () => {
+    // A manager's own team: named after the team; other pitches (Team of the Week…) use the page heading
+    const own = S.me && S.team && S.team.entry && /^#\/(team|fantasy|create|transfers)(\/|$)/.test(location.hash);
+    return own ? `${S.team.entry.team_name}${S.team.next ? ` · ${S.team.next.name}` : ''}` : null;
+  }, link: () => {
+    const h = location.hash;
+    if (/^#\/points\/\d+/.test(h)) return location.href;
+    if (S.me && /^#\/(team|fantasy|points|create|transfers)(\/|$)/.test(h)) return `${location.origin}/#/points/${S.me.id}`;
+    return location.href;
+  } }],
+};
 async function api(path, { method = 'GET', body } = {}) {
   const headers = body ? { 'Content-Type': 'application/json' } : {};
   if (isActive()) headers['X-Active'] = '1';
@@ -168,7 +184,9 @@ async function render(keepScroll = false) {
   renderChrome();
   if (!keepScroll) window.scrollTo(0, 0);
   if (name !== 'admin') document.body.classList.remove('adm-mode');
-  if (needsLogin.has(name) && !S.me && name !== 'admin') { location.hash = '#/login'; return; }
+  // A shared team link (#/points/ID) opens for anyone; only that team, for gameweeks past their deadline
+  const sharedTeam = name === 'points' && /^\d+$/.test(args[0] || '');
+  if (needsLogin.has(name) && !S.me && name !== 'admin' && !sharedTeam) { location.hash = '#/login'; return; }
   const page = routes[name] || pageNotFound;
   if (!keepScroll) $app.innerHTML = '<div class="loader">Loading…</div>';
   try {
@@ -810,7 +828,10 @@ function showFixture(id) {
  * cells: [{p (player|null), pos, sub, badge, flagEmpty, cls, key}]
  * rows: array of arrays of cells; bench: array of cells
  */
-function pitchHTML(rows, bench = null, { benchLabels = false } = {}) {
+function pitchHTML(rows, bench = null, opts = {}) {
+  return `<div class="pitch-wrap">${pitchInner(rows, bench, opts)}</div>`; // one piece, so it can be shared as a picture
+}
+function pitchInner(rows, bench = null, { benchLabels = false } = {}) {
   const cell = (c) => {
     if (!c.p) return `<div class="pl empty ${c.cls || ''}" data-key="${c.key ?? ''}"><div class="shirt"><span class="plus">+</span></div><div class="nm">${c.pos}</div><div class="sub">Add</div></div>`;
     const club = C(c.p.club_id);
@@ -1190,13 +1211,14 @@ async function pageTransfers() {
 
 /* ======================= Points ======================= */
 async function pagePoints(uidArg, gwArg, viewArg) {
-  const uid = Number(uidArg) || S.me.id;
+  const uid = Number(uidArg) || (S.me && S.me.id);
+  if (!uid) { location.hash = '#/login'; return; }
   const hist = await api(`/entry/${uid}`).catch(() => null);
-  if (!hist) { $app.innerHTML = `<div class="card empty-state"><h2>No team yet this season</h2><a class="btn" href="#/create">Pick your squad</a></div>${uid === S.me.id ? await lastSeasonCard() : ''}`; return; }
+  if (!hist) { $app.innerHTML = `<div class="card empty-state"><h2>No team yet this season</h2><a class="btn" href="#/create">Pick your squad</a></div>${uid === (S.me && S.me.id) ? await lastSeasonCard() : ''}`; return; }
   const played = hist.history.map((h) => h.number);
   const gwNum = Number(gwArg) || played[played.length - 1];
   if (!gwNum) {
-    $app.innerHTML = `<div class="card empty-state"><h2>${esc(hist.entry.team_name)}</h2><p>Points will show here after the first deadline.</p><a class="btn" href="#/team">Pick team</a></div>${uid === S.me.id ? await lastSeasonCard() : ''}`;
+    $app.innerHTML = `<div class="card empty-state"><h2>${esc(hist.entry.team_name)}</h2><p>Points will show here after the first deadline.</p><a class="btn" href="#/team">Pick team</a></div>${uid === (S.me && S.me.id) ? await lastSeasonCard() : ''}`;
     return;
   }
   await ensureFixtures();
@@ -1222,7 +1244,7 @@ async function pagePoints(uidArg, gwArg, viewArg) {
       <td class="num">${pk.minutes}</td><td class="num"><b>${i < starters.length || d.chip === 'bench_boost' ? shown(pk) : pk.points}</b></td></tr>`).join('')}</table></div></div>`;
   $app.innerHTML = `<div class="pts-page">
     <div class="pts-head">
-      <a class="pp-back" href="${uid === S.me.id ? '#/fantasy' : 'javascript:history.back()'}">←</a>
+      <a class="pp-back" href="${uid === (S.me && S.me.id) ? '#/fantasy' : 'javascript:history.back()'}">←</a>
       <div class="pts-team">${esc(hist.entry.team_name)}<div class="tiny">${esc(hist.entry.manager)} · <a href="#/history/${uid}">History</a></div></div><span></span>
     </div>
     <div class="pts-gw">${prev ? `<a href="${base}/${prev}/${view}" aria-label="Previous gameweek">‹</a>` : '<span></span>'}<b>${esc(gw.name)}</b>${next ? `<a href="${base}/${next}/${view}" aria-label="Next gameweek">›</a>` : '<span></span>'}</div>

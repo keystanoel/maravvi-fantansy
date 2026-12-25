@@ -219,7 +219,8 @@ r.post('/my-team/chip', requireUser, wrap(async (req, res) => {
 }));
 
 /* ---------- Points & history ---------- */
-r.get('/entry/:userId', requireUser, wrap(async (req, res) => {
+// Public, so a shared team link opens for anyone: only gameweeks past their deadline, and never the bank
+r.get('/entry/:userId', wrap(async (req, res) => {
   const uid = Number(req.params.userId);
   const entry = (await query(
     `SELECT e.user_id, e.team_name, e.total_points, e.first_gw, e.bank, u.name AS manager
@@ -232,16 +233,16 @@ r.get('/entry/:userId', requireUser, wrap(async (req, res) => {
       WHERE ge.user_id=$1 AND g.deadline <= NOW() ORDER BY g.number`, [uid])).rows;
   let running = 0;
   history.forEach((h) => { running += h.points; h.total = running; });
-  if (uid !== req.user.id) delete entry.bank;
+  if (!req.user || uid !== req.user.id) delete entry.bank;
   res.json({ entry, history });
 }));
 
-r.get('/points/:userId/:gw', requireUser, wrap(async (req, res) => {
+r.get('/points/:userId/:gw', wrap(async (req, res) => {
   const uid = Number(req.params.userId);
   const gw = (await query('SELECT * FROM gameweeks WHERE number=$1', [Number(req.params.gw)])).rows[0];
   if (!gw) return res.status(404).json({ error: 'Gameweek not found.' });
   const started = new Date(gw.deadline) <= new Date();
-  if (!started && uid !== req.user.id) return res.status(403).json({ error: 'Teams are hidden until the deadline.' });
+  if (!started && (!req.user || uid !== req.user.id)) return res.status(403).json({ error: 'Teams are hidden until the deadline.' });
   const result = await tx(async (db) => {
     const entry = (await db.query('SELECT first_gw FROM entries WHERE user_id=$1', [uid])).rows[0];
     if (!entry || entry.first_gw > gw.number) return null;
