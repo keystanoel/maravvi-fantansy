@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# Never commit the signing key or its passwords
+keystore.properties
+*.jks
+*.keystore

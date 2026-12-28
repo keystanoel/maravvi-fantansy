@@ -1,0 +1,44 @@
+plugins { id "com.android.application" }
+
+// Signing details live outside git, in android/keystore.properties (see README.md)
+def keyFile = rootProject.file("keystore.properties")
+def keys = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+
+android {
+    namespace "com.maravvi.fantasy"
+    compileSdk 36
+    defaultConfig {
+        applicationId "com.maravvi.fantasy"
+        minSdk 24
+        targetSdk 36
+        versionCode 1      // raise by 1 for every upload to Google Play
+        versionName "1.0.0"
+    }
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile rootProject.file(keys["storeFile"])
+                storePassword keys["storePassword"]
+                keyAlias keys["keyAlias"]
+                keyPassword keys["keyPassword"]
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            if (keyFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.8.0"
+}

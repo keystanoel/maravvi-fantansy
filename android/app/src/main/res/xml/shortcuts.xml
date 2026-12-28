@@ -1,0 +1,38 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="team"
+        android:enabled="true"
+        android:icon="@drawable/ic_cut_team"
+        android:shortcutShortLabel="@string/cut_team"
+        android:shortcutLongLabel="@string/cut_team_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.maravvi.fantasy"
+            android:targetClass="com.google.androidbrowserhelper.trusted.ShortcutTrampolineActivity"
+            android:data="https://fantasy.maravvi.com/#/team" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="transfers"
+        android:enabled="true"
+        android:icon="@drawable/ic_cut_transfers"
+        android:shortcutShortLabel="@string/cut_transfers"
+        android:shortcutLongLabel="@string/cut_transfers_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.maravvi.fantasy"
+            android:targetClass="com.google.androidbrowserhelper.trusted.ShortcutTrampolineActivity"
+            android:data="https://fantasy.maravvi.com/#/transfers" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="leagues"
+        android:enabled="true"
+        android:icon="@drawable/ic_cut_leagues"
+        android:shortcutShortLabel="@string/cut_leagues"
+        android:shortcutLongLabel="@string/cut_leagues_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.maravvi.fantasy"
+            android:targetClass="com.google.androidbrowserhelper.trusted.ShortcutTrampolineActivity"
+            android:data="https://fantasy.maravvi.com/#/leagues" />
+    </shortcut>
+</shortcuts>

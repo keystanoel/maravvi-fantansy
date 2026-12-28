@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Maravvi Fantasy</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://fantasy.maravvi.com\"}}]</string>
+    <string name="cut_team">My team</string>
+    <string name="cut_team_long">Pick my team</string>
+    <string name="cut_transfers">Transfers</string>
+    <string name="cut_transfers_long">Make transfers</string>
+    <string name="cut_leagues">Leagues</string>
+    <string name="cut_leagues_long">My leagues</string>
+</resources>

@@ -16,6 +16,15 @@ app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use(loadUser);
 
+// Tells Android that the com.maravvi.fantasy app belongs to this site, so it opens full screen and shared links open in it.
+// Google Play signs the app again with its own key: add that key's SHA-256 fingerprint in ANDROID_CERT_SHA256 (comma-separated).
+const ANDROID_CERTS = ['3C:AE:C4:37:73:6D:46:CB:40:BC:74:5B:B9:DD:4A:86:D7:CA:A3:23:BE:A9:09:96:C3:EB:88:C2:5F:B5:6A:63',
+  ...(process.env.ANDROID_CERT_SHA256 || '').split(',').map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x))];
+app.get('/.well-known/assetlinks.json', (req, res) => res.json([{
+  relation: ['delegate_permission/common.handle_all_urls'],
+  target: { namespace: 'android_app', package_name: 'com.maravvi.fantasy', sha256_cert_fingerprints: ANDROID_CERTS },
+}]));
+
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
