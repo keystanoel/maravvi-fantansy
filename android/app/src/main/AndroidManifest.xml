@@ -8,6 +8,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
         android:theme="@style/Theme.Launch">
 
         <!-- The website confirms this app at /.well-known/assetlinks.json -->
@@ -43,6 +44,11 @@
         </activity>
 
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" />
+
+        <!-- Needed at every start: the library switches this screen on or off, and Android closes the app if it is not listed -->
+        <activity android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity">
+            <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="https://fantasy.maravvi.com/" />
+        </activity>
 
         <!-- Hands the opening picture to Chrome -->
         <provider
