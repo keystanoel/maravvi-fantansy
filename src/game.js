@@ -240,6 +240,8 @@ async function computeGameweek(gwId, { finalize = false } = {}) {
     if (finalize) {
       await db.query('UPDATE gameweeks SET is_finished=TRUE WHERE id=$1', [gw.id]);
       await endOfGameweek(db, gw);
+      // First time only: finalizing again after a correction doesn't email everyone twice
+      if (!gw.is_finished) await require('./gwmail').queueGameweek(db, gw);
     }
     return { ok: true, teams: entries.length };
   });

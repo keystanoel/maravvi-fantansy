@@ -129,6 +129,23 @@ r.delete('/gameweeks/:id', wrap(async (req, res) => {
 r.post('/gameweeks/:id/recalculate', wrap(async (req, res) => res.json(await G.computeGameweek(Number(req.params.id)))));
 r.post('/gameweeks/:id/finalize', wrap(async (req, res) => res.json(await G.computeGameweek(Number(req.params.id), { finalize: true }))));
 
+/* Gameweek emails: state of the queue, preview, and a test to the admin's own address */
+r.get('/gameweek-emails', wrap(async (req, res) => res.json(await require('../gwmail').status())));
+r.get('/gameweeks/:id/email', wrap(async (req, res) => {
+  const mail = await require('../gwmail').sample(req.user.id, Number(req.params.id));
+  if (!mail) throw new RuleError('No team has points for this gameweek yet.');
+  res.json({ subject: mail.subject, html: mail.html });
+}));
+r.post('/gameweeks/:id/email-test', wrap(async (req, res) => {
+  const { mailEnabled, sendMail } = require('../mailer');
+  if (!mailEnabled()) throw new RuleError('Email sending is not set up yet.');
+  const mail = await require('../gwmail').sample(req.user.id, Number(req.params.id));
+  if (!mail) throw new RuleError('No team has points for this gameweek yet.');
+  // No unsubscribe header: the sample may be another manager's email
+  try { await sendMail({ to: req.user.email, subject: `[Test] ${mail.subject}`, text: mail.text, html: mail.html }); } catch (e) { throw new RuleError(`The email was not sent. ${e.message}`); }
+  res.json({ ok: true, to: req.user.email });
+}));
+
 /** Build a double round-robin season: 30 gameweeks, each Friday night to Sunday, kick-offs 13:00–21:00. */
 r.post('/generate-season', wrap(async (req, res) => {
   const { start_date, days_between = 7, deadline_minutes = 90 } = req.body;

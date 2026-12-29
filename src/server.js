@@ -66,6 +66,7 @@ app.get('/join/:code', async (req, res) => {
 <meta http-equiv="refresh" content="0;url=/#/join/${code}"><script>location.replace('/#/join/${code}')</script></head>
 <body style="background:#0b1530;color:#fff;font-family:sans-serif;padding:2rem"><a style="color:#2fd17a" href="/#/join/${code}">Open the invite</a></body></html>`);
 });
+require('./gwmail').mount(app);
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   extensions: ['html'],
   setHeaders: (res, file) => { if (/\.(js|css)$/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); },
@@ -96,6 +97,7 @@ migrate()
   .then(() => app.listen(PORT, () => {
     console.log(`Maravvi Fantasy running on port ${PORT}`);
     require('./feed').startScheduler();
+    require('./gwmail').start();
     require('./simdates').moveIntoPast().catch((e) => console.error('[simulated]', e.message));
   }))
   .catch((err) => { console.error('Database setup failed:', err); process.exit(1); });
