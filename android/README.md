@@ -7,7 +7,9 @@ once it is on Google Play). Android 8 and later.
 New scores, players and news appear by themselves. A new screen or design on the website needs a new app version.
 
 - `com/maravvi/fantasy/`: the screens. `Game.kt` holds the squad and formation rules, which must match the server's.
-- Google sign-in needs an Android OAuth client in the same Google Cloud project as the website's: package `com.maravvi.fantasy` and
+- Sign-in services: the app shows those that the server has set up. WhatsApp is on the app's own screens. Facebook, X, Apple and
+  Telegram open their own page in a secure browser tab, because they do not allow it inside an app.
+- Google uses Android's account chooser, and its web page if that is not available. The chooser needs an Android OAuth client in the same Google Cloud project as the website's: package `com.maravvi.fantasy` and
   the SHA-1 of the signing key (`keytool -list -v -keystore fantasy-upload.jks`). After the Google Play upload, add one more for
   Play's app-signing key.
 - `com/maravvi/core/`: network, navigation and design parts. Both apps hold the same copy, so change both together.

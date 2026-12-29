@@ -3,6 +3,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- To find the browser that opens a sign-in service's page -->
+    <queries>
+        <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+    </queries>
+
     <application
         android:name=".FantasyApp"
         android:allowBackup="false"
@@ -32,6 +37,13 @@
                 <data android:path="/" />
                 <data android:pathPrefix="/join/" />
                 <data android:pathPrefix="/reveal/" />
+            </intent-filter>
+            <!-- The way back from a sign-in service's page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" android:host="signed-in" />
             </intent-filter>
         </activity>
 

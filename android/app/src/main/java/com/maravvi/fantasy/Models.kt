@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class User(val id: Int, val email: String = "", val name: String = "", val phone: String? = null)
 @Serializable data class Me(val user: User? = null, val sessionEnded: Boolean = false)
-@Serializable data class AuthConfig(val googleClientId: String? = null)
+@Serializable data class AuthConfig(val googleClientId: String? = null, val services: List<String> = emptyList())
 
 @Serializable data class Points(
     val minutesUnder60: Int = 1, val minutes60: Int = 2, val goal: Map<String, Int> = emptyMap(), val assist: Int = 3, val cleanSheet: Map<String, Int> = emptyMap(), val savesPerPoint: Int = 3,

@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
     /** Shortcuts and shared links open the page they name: /join/CODE, /reveal/12 and the website's own /#/league/3. */
     private fun route(i: Intent?): String? {
+        i?.data?.takeIf { it.scheme == BuildConfig.APPLICATION_ID && it.host == "signed-in" }?.let { d -> return d.getQueryParameter("ticket")?.let { "signed-in/$it" } ?: "login/${d.getQueryParameter("error")}" }
         val u = i?.data?.takeIf { it.host == "fantasy.maravvi.com" } ?: return null
         return (u.fragment?.takeIf { it.startsWith("/") } ?: u.path.orEmpty()).trim('/').replace(Regex("^reveal/"), "reveals/")
     }
@@ -111,7 +112,7 @@ val LocalTeam = staticCompositionLocalOf<Res<MyTeam>?> { null }
 val LocalTick = staticCompositionLocalOf { 0 }
 
 private val TITLES = mapOf(
-    "login" to "Log in", "register" to "Create account", "forgot" to "Forgot password", "reset" to "New password", "create" to "Pick your squad", "team" to "Pick Team", "transfers" to "Transfers", "points" to "Points", "history" to "Gameweek history",
+    "login" to "Log in", "register" to "Create account", "finish" to "Create account", "whatsapp" to "WhatsApp", "signed-in" to "Log in", "forgot" to "Forgot password", "reset" to "New password", "create" to "Pick your squad", "team" to "Pick Team", "transfers" to "Transfers", "points" to "Points", "history" to "Gameweek history",
     "leagues" to "Leagues", "league" to "League", "join" to "League invite", "profile" to "My account", "rules" to "Rules and scoring", "about" to "About", "prices" to "Price changes", "reveals" to "Price reveals", "news" to "News", "fixtures" to "Fixtures",
     "results" to "Results", "table" to "Log table", "match" to "Match", "fdr" to "Fixture difficulty", "seasons" to "Past seasons", "wrapped" to "Season Wrapped", "player" to "Player",
 )
@@ -153,8 +154,11 @@ private fun FantasyPage(a: List<String>) {
     val x = a.getOrNull(1).orEmpty(); val y = a.getOrNull(2)?.toIntOrNull(); val id = x.toIntOrNull()
     if (Session.me == null && (a[0] in NEED_LOGIN && !(a[0] == "history" && id != null) && !(a[0] == "league" && x == "overall") || a[0] == "points" && id == null)) { LoginPage(); return }
     when (a[0]) {
-        "login" -> if (Session.me == null) LoginPage() else HubPage()
+        "login" -> if (Session.me == null) LoginPage(x) else HubPage()
         "register" -> if (Session.me == null) RegisterPage() else HubPage()
+        "signed-in" -> SignedInPage(x)
+        "finish" -> if (Session.me == null) FinishPage() else HubPage()
+        "whatsapp" -> if (Session.me == null) WhatsAppPage() else HubPage()
         "forgot" -> ForgotPage()
         "reset" -> ResetPage(x)
         "fantasy" -> HubPage()
