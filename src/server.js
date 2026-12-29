@@ -12,6 +12,8 @@ const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.ht
   .replace('<head>', `<head>\n  <meta name="app-version" content="${VERSION}" />`);
 const app = express();
 app.set('trust proxy', 1);
+const social = require('./routes/social');
+app.use('/api/auth/whatsapp/webhook', social.webhook);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use(loadUser);
@@ -26,7 +28,7 @@ app.get('/.well-known/assetlinks.json', (req, res) => res.json([{
 }]));
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
-app.use('/api/auth', require('./routes/auth'));
+app.use('/api/auth', require('./routes/auth'), social.router);
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api', require('./routes/game'));
 app.get('/api/version', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ version: VERSION }); });

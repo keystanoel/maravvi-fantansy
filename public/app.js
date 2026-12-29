@@ -167,7 +167,7 @@ function renderChrome() {
 
 /* ======================= Router ======================= */
 const routes = {
-  '': pageHome, reveals: pageReveals, join: pageJoin, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset,
+  '': pageHome, reveals: pageReveals, join: pageJoin, seasons: pageSeasons, news: pageNews, about: pageAbout, prices: pagePrices, wrapped: pageWrapped, fantasy: (...a) => (S.me ? pageFantasy(...a) : pageLogin()), season: pageSeason, explore: pageExplore, more: pageMore, fdr: pageFdr, login: pageLogin, register: pageRegister, forgot: pageForgot, reset: pageReset, finish: pageFinish, whatsapp: pageWhatsApp, 'signed-in': pageSignedIn,
   create: pageCreate, team: pageTeam, transfers: pageTransfers, points: pagePoints, history: pageHistory,
   leagues: pageLeagues, league: pageLeague, fixtures: (gw) => pageMatches('fixtures', gw),
   stats: (tab, arg) => pageStats(tab || 'leaders', arg), results: (gw) => pageMatches('results', gw),
@@ -224,37 +224,91 @@ function bindForm(id, fn) {
   });
 }
 
-/* Google (Gmail) sign-in button; works for log in and account creation */
-let GCFG = null, gsiLoading = null;
-async function googleButton(mode) {
-  const box = document.getElementById('gbox'); if (!box) return;
-  try { GCFG = GCFG || await api('/auth/config'); } catch { return; }
-  if (!GCFG.googleClientId) return;
-  gsiLoading = gsiLoading || new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
-  try { await gsiLoading; } catch { return; }
-  google.accounts.id.initialize({ client_id: GCFG.googleClientId, callback: async ({ credential }) => {
-    try {
-      const r = await api('/auth/google', { method: 'POST', body: { credential } });
-      S.me = r.user; if (r.created) toast(`Welcome, ${S.me.name.split(' ')[0]}! Your account is ready.`, 'ok');
-      await refreshTeam(); goAfterAuth();
-    } catch (x) { toast(x.message, 'err'); }
-  } });
-  box.innerHTML = '<div class="or"><span>or</span></div><div id="gbtn"></div>';
-  google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'filled_black', size: 'large', shape: 'pill', width: Math.min(box.clientWidth || 320, 400), text: mode === 'signup' ? 'signup_with' : 'signin_with', logo_alignment: 'center' });
+/* Sign in or create an account with another service. The server lists the ones that are set up. */
+const SERVICES = {
+  google: ['Google', '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>'],
+  facebook: ['Facebook', '<svg viewBox="0 0 24 24" fill="#4599ff" aria-hidden="true"><path d="M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z"/></svg>'],
+  x: ['X', '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>'],
+  apple: ['Apple', '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>'],
+  whatsapp: ['WhatsApp', '<svg viewBox="0 0 24 24" fill="#25d366" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>'],
+  telegram: ['Telegram', '<svg viewBox="0 0 24 24" fill="#29a9eb" aria-hidden="true"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>'],
+};
+async function serviceButtons(verb) {
+  let on;
+  try { on = (await api('/auth/config')).services.filter((s) => SERVICES[s]); } catch { return; }
+  const box = document.getElementById('services');
+  if (!box || !on.length) return;
+  box.innerHTML = `<div class="or"><span>or</span></div>${on.map((s) => `<a class="svc" href="${s === 'whatsapp' ? '#/whatsapp' : `/api/auth/social/${s}/start`}">${SERVICES[s][1]}<span>${verb} with ${SERVICES[s][0]}</span></a>`).join('')}`;
+}
+const SIGN_IN_PROBLEMS = {
+  cancelled: 'Sign-in was cancelled.', expired: 'That sign-in took too long or was already used. Try again.', failed: 'That service could not sign you in just now. Try again, or use another way.',
+  off: 'That way of signing in is not set up yet.', retired: 'This email has already been used for an account and cannot be registered again.',
+};
+async function signedInAs(r) {
+  S.me = r.user;
+  if (r.created) toast(`Welcome, ${S.me.name.split(' ')[0]}! Your account is ready.`, 'ok');
+  await refreshTeam(); goAfterAuth();
+}
+/* Back from another service with a session */
+function pageSignedIn(created) { if (!S.me) { location.hash = '#/login/failed'; return; } history.replaceState(null, '', '#/'); return signedInAs({ user: S.me, created: created === 'new' }); }
+
+/* The service did not give everything an account needs, or the email has an account already */
+async function pageFinish(p) {
+  if (S.me) { location.hash = '#/'; return; }
+  if (!p || !p.need) { try { p = await api('/auth/social/pending'); } catch { location.hash = '#/login/expired'; return; } }
+  const pass = p.need === 'password';
+  if (pass) authShell('You already have an account', `<b>${esc(p.email)}</b> is already registered. Enter its password once to connect ${esc(p.service)}. After that, ${esc(p.service)} alone is enough.`, `
+    <form id="f"><label>Password</label><input name="password" type="password" required autocomplete="current-password">
+      <div class="err"></div><button class="btn block" type="submit">Connect and log in</button></form>
+    <p class="center small" style="margin-bottom:0">No password, or forgot it? <a href="#/forgot">Set one by email</a></p>`);
+  else authShell('Almost done', `${esc(p.service)} did not give us everything your account needs.`, `
+    <form id="f"><label>Full name</label><input name="name" value="${esc(p.name)}" maxlength="80" required autocomplete="name">
+      <label>Email</label><input name="email" type="email" value="${esc(p.email)}" ${p.email ? 'disabled' : ''} required autocomplete="email">
+      <div class="err"></div><button class="btn block" type="submit">Create account</button></form>
+    <p class="center small muted" style="margin-bottom:0">Already have an account? Enter its email to connect it.</p>`);
+  bindForm('f', async (d) => {
+    const r = await api('/auth/social/finish', { method: 'POST', body: d });
+    if (r.need) pageFinish(r); else await signedInAs(r);
+  });
 }
 
-function pageLogin() {
+/* WhatsApp: the person sends us a message, we answer with a code. Kept for the tab, which may reload while WhatsApp is open. */
+async function pageWhatsApp() {
+  if (S.me) { location.hash = '#/'; return; }
+  let w = null;
+  try { w = JSON.parse(sessionStorage.getItem('mf_wa')); } catch { /* none */ }
+  if (!w || Date.now() - w.at > 14 * 60000) {
+    w = { ...(await api('/auth/whatsapp/start', { method: 'POST', body: {} })), at: Date.now() };
+    try { sessionStorage.setItem('mf_wa', JSON.stringify(w)); } catch { /* private tab */ }
+  }
+  const forget = () => { try { sessionStorage.removeItem('mf_wa'); } catch { /* */ } };
+  authShell('Continue with WhatsApp', 'We confirm it is you with a code', `
+    <ol class="steps"><li>Open WhatsApp and send the message that is ready there.</li><li>We answer with a 6-digit code.</li><li>Come back here and type it.</li></ol>
+    <a class="svc" href="${esc(w.link)}" target="_blank" rel="noopener">${SERVICES.whatsapp[1]}<span>Open WhatsApp</span></a>
+    <form id="f"><label>Code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+      <div class="err"></div><button class="btn block" type="submit">Continue</button></form>
+    <p class="center small" style="margin-bottom:0"><a href="#" id="again">Start again</a> · <a href="#/login">Other ways to log in</a></p>`);
+  document.getElementById('again').onclick = (e) => { e.preventDefault(); forget(); pageWhatsApp(); };
+  bindForm('f', async (d) => {
+    let r;
+    try { r = await api('/auth/whatsapp/verify', { method: 'POST', body: { id: w.id, code: d.code } }); } catch (x) { if (x.status === 410) forget(); throw x; }
+    forget();
+    if (r.need) location.hash = '#/finish'; else await signedInAs(r);
+  });
+}
+
+function pageLogin(problem) {
   if (S.me) { location.hash = '#/'; return; }
   authShell('Welcome back', 'Log in to your account', `
     <form id="f">
       <label>Email</label><input name="email" type="email" placeholder="you@example.com" required autocomplete="email">
       <div class="inline" style="justify-content:space-between"><label>Password</label><a class="small" href="#/forgot">Forgot password?</a></div>
       <input name="password" type="password" placeholder="••••••••" required autocomplete="current-password">
-      <div class="err"></div>
+      <div class="err">${SIGN_IN_PROBLEMS[problem] || ''}</div>
       <button class="btn block" type="submit">Log in</button>
-    </form><div id="gbox"></div>
+    </form><div id="services"></div>
     <p class="center small" style="margin-bottom:0">Don't have an account? <a href="#/register">Create one</a></p>`);
-  googleButton('signin');
+  serviceButtons('Sign in');
   bindForm('f', async (d) => {
     S.me = (await api('/auth/login', { method: 'POST', body: d })).user;
     await refreshTeam();
@@ -272,9 +326,10 @@ function pageRegister() {
       <label>Password</label><input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters">
       <div class="err"></div>
       <button class="btn block" type="submit">Create account</button>
-    </form><div id="gbox"></div>
-    <p class="center small" style="margin-bottom:0">Already have an account? <a href="#/login">Log in</a></p>`);
-  googleButton('signup');
+    </form><div id="services"></div>
+    <p class="center small" style="margin-bottom:0">Already have an account? <a href="#/login">Log in</a></p>
+    <p class="center tiny muted" style="margin:.8rem 0 0">By creating an account you accept the <a href="/terms">terms</a> and <a href="/privacy">privacy notice</a>.</p>`);
+  serviceButtons('Sign up');
   bindForm('f', async (d) => {
     S.me = (await api('/auth/register', { method: 'POST', body: d })).user;
     await refreshTeam();
@@ -2482,9 +2537,9 @@ async function admClubs(el) {
 
 async function admUsers(el) {
   const users = await api('/admin/users');
-  el.innerHTML = `<div class="adm-bar"><input id="uq" placeholder="Search name, email or team" style="max-width:320px"><span class="small muted">${users.length} users · ${users.filter((u) => u.team_name).length} with a team · ${users.filter((u) => u.google).length} Google</span></div>
+  el.innerHTML = `<div class="adm-bar"><input id="uq" placeholder="Search name, email or team" style="max-width:320px"><span class="small muted">${users.length} users · ${users.filter((u) => u.team_name).length} with a team · ${users.filter((u) => u.services.length).length} with a sign-in service</span></div>
     <div class="card flush"><div class="table-wrap"><table id="ut"><tr><th>Name</th><th>Email</th><th>Team</th><th class="num">Pts</th><th class="num">Leagues</th><th>Joined</th><th>Admin</th><th></th></tr>
-    ${users.map((u) => `<tr class="click" data-u="${u.id}" data-s="${esc(`${u.name} ${u.email} ${u.team_name || ''}`.toLowerCase())}"><td><b>${esc(u.name)}</b>${u.google ? ' <span class="pill">Google</span>' : ''}</td><td class="small">${esc(u.email)}</td><td>${esc(u.team_name || '–')}</td><td class="num">${u.total_points ?? ''}</td><td class="num">${u.leagues}</td><td class="small">${new Date(u.created_at).toLocaleDateString('en-GB')}</td>
+    ${users.map((u) => `<tr class="click" data-u="${u.id}" data-s="${esc(`${u.name} ${u.email} ${u.team_name || ''}`.toLowerCase())}"><td><b>${esc(u.name)}</b>${u.services.map((x) => ` <span class="pill">${esc((SERVICES[x] || [x])[0])}</span>`).join('')}</td><td class="small">${esc(u.email)}</td><td>${esc(u.team_name || '–')}</td><td class="num">${u.total_points ?? ''}</td><td class="num">${u.leagues}</td><td class="small">${new Date(u.created_at).toLocaleDateString('en-GB')}</td>
       <td><input type="checkbox" data-admin="${u.id}" ${u.is_admin ? 'checked' : ''} ${u.id === S.me.id ? 'disabled' : ''} style="width:auto"></td>
       <td>${u.id !== S.me.id ? `<button class="btn sm red" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div></div>`;
   el.querySelector('#uq').oninput = (e) => { const q = e.target.value.toLowerCase(); el.querySelectorAll('#ut tr[data-s]').forEach((r) => { r.style.display = r.dataset.s.includes(q) ? '' : 'none'; }); };
@@ -2492,7 +2547,7 @@ async function admUsers(el) {
   el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); if (await ask('Delete this user?\n\nTheir fantasy team is removed too, and this email can never be registered again.', { typeToConfirm: 'DELETE' })) { await api(`/admin/users/${b.dataset.del}`, { method: 'DELETE' }); admUsers(el); } });
   el.querySelectorAll('tr[data-u]').forEach((r) => r.onclick = () => {
     const u = users.find((x) => x.id === Number(r.dataset.u));
-    modal(`${modalHead(esc(u.name), esc(u.email))}<dl class="kv"><dt>Phone</dt><dd>${esc(u.phone || '–')}</dd><dt>Sign-in</dt><dd>${u.google ? 'Google (and password if set)' : 'Email and password'}</dd>
+    modal(`${modalHead(esc(u.name), esc(u.email))}<dl class="kv"><dt>Phone</dt><dd>${esc(u.phone || '–')}</dd><dt>Sign-in</dt><dd>${u.services.length ? `${esc(u.services.map((x) => (SERVICES[x] || [x])[0]).join(', '))} (and password if set)` : 'Email and password'}</dd>
       <dt>Role</dt><dd>${u.is_admin ? 'Admin' : 'Manager'}</dd><dt>Joined</dt><dd>${new Date(u.created_at).toLocaleString('en-GB')}</dd>
       <dt>Team</dt><dd>${esc(u.team_name || 'No team this season')}</dd><dt>Points</dt><dd>${u.total_points ?? '–'}</dd><dt>Leagues</dt><dd>${u.leagues}</dd></dl>
       ${u.team_name ? `<div class="inline" style="margin-top:1rem"><a class="btn" href="#/points/${u.id}" data-close>View points</a></div>` : ''}`);

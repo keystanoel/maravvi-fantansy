@@ -238,6 +238,28 @@ CREATE TABLE IF NOT EXISTS retired_emails (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL;
+-- Sign-in services connected to an account (google, facebook, x, apple, whatsapp, telegram)
+CREATE TABLE IF NOT EXISTS user_identities (
+  provider   TEXT NOT NULL,
+  subject    TEXT NOT NULL,              -- the person's ID at that service
+  user_id    INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (provider, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
+-- TRUE once the person proved the address is theirs (by a service that checked it, or a password-reset link)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+-- Move accounts from the first Google sign-in
+INSERT INTO user_identities (provider, subject, user_id) SELECT 'google', google_sub, id FROM users WHERE google_sub IS NOT NULL ON CONFLICT DO NOTHING;
+UPDATE users SET email_verified=TRUE, google_sub=NULL WHERE google_sub IS NOT NULL;
+-- Sign-ins under way; rows last a few minutes
+CREATE TABLE IF NOT EXISTS sign_ins (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  data       JSONB NOT NULL,
+  tries      INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL
+);
 -- Club strength rating 1 (easiest opponent) – 5 (hardest); drives fixture difficulty
 ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating INT NOT NULL DEFAULT 3;
 ALTER TABLE clubs ADD COLUMN IF NOT EXISTS rating_locked BOOLEAN NOT NULL DEFAULT FALSE;

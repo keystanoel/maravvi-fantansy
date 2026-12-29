@@ -614,9 +614,11 @@ main { padding-bottom: 1.5rem; }
 .ls-bar span { width: 100%; background: var(--accent, #2fd17a); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .75; }
 .ls-bar span.best { opacity: 1; background: #f7b500; }
 .ls-bar small { font-size: .55rem; color: var(--muted); }
-#gbox .or { display: flex; align-items: center; gap: .7rem; color: var(--muted); font-size: .8rem; margin: 1rem 0 .8rem; }
-#gbox .or::before, #gbox .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-#gbtn { display: flex; justify-content: center; min-height: 44px; margin-bottom: .8rem; }
+#services .or { display: flex; align-items: center; gap: .7rem; color: var(--muted); font-size: .8rem; margin: 1rem 0 .8rem; }
+#services .or::before, #services .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.svc { display: flex; align-items: center; justify-content: center; gap: .7rem; min-height: 46px; padding: .5rem 1rem; margin-bottom: .7rem; border: 1px solid var(--muted); border-radius: 99px; color: var(--ink); font-weight: 600; }
+.svc:hover { background: var(--card2); text-decoration: none; } .svc svg { width: 20px; height: 20px; flex-shrink: 0; }
+.steps { margin: 0 0 1rem; padding-left: 1.2rem; } .steps li { margin-bottom: .3rem; }
 .inv-card { display: flex; gap: .8rem; align-items: center; background: linear-gradient(120deg, #00e08a33, #078a4a33); border: 1px solid var(--line); border-radius: 14px; padding: .9rem; margin-bottom: .8rem; }
 .inv-ic { font-size: 2rem; } .inv-name { font-size: 1.25rem; font-weight: 800; }
 .inv-row { display: flex; justify-content: space-between; padding: .35rem 0; border-bottom: 1px solid var(--line); }

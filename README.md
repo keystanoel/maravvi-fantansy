@@ -82,12 +82,22 @@ public/             index.html, app.js, styles.css
 scripts/seed.js     Clubs + sample players (+ optional season)
 ```
 
-## Sign in with Google (Gmail)
+## Sign in with Google, Facebook, X, Apple, WhatsApp and Telegram
 
-1. In Google Cloud Console → APIs & Services → OAuth consent screen, set up an External app.
-2. Credentials → Create credentials → OAuth client ID → Web application.
-   Authorized JavaScript origins: `https://fantasy.maravvi.com` (add `http://localhost:3000` for local testing).
-3. Set the Railway variable `GOOGLE_CLIENT_ID` to the client ID (ends in `.apps.googleusercontent.com`).
+A button appears on the Log in and Create account pages, and in the Android app, once all of a service's Railway variables are set.
+Never put these values in this repository: it is public.
 
-The Google button appears on the Log in and Create account pages once the variable is set.
-A Google sign-in with an email that already has an account logs into that account; a new email creates one.
+| Service | Variables | Address to register with the service |
+| --- | --- | --- |
+| Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://fantasy.maravvi.com/api/auth/social/google/callback` |
+| Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `https://fantasy.maravvi.com/api/auth/social/facebook/callback` |
+| X | `X_CLIENT_ID`, `X_CLIENT_SECRET` (OAuth 2.0) | `https://fantasy.maravvi.com/api/auth/social/x/callback` |
+| Apple | `APPLE_SERVICE_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (the whole .p8 text) | `https://fantasy.maravvi.com/api/auth/social/apple/callback` |
+| Telegram | `TELEGRAM_CLIENT_ID`, `TELEGRAM_CLIENT_SECRET` (BotFather, Login Widget) | `https://fantasy.maravvi.com/api/auth/social/telegram/callback` |
+| WhatsApp | `WHATSAPP_NUMBER`, `WHATSAPP_PHONE_ID`, `WHATSAPP_TOKEN` (permanent), `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (any word) | webhook `https://fantasy.maravvi.com/api/auth/whatsapp/webhook`, field `messages` |
+
+- `APP_URL` must be `https://fantasy.maravvi.com`: the addresses above are made from it.
+- One account per email. A service that proved the email opens the existing account by itself only if that account's email was
+  proved too; otherwise the person enters the account's password once. Services that give no email (WhatsApp, Telegram) ask for one.
+- WhatsApp: the person sends us a message and we answer with a code. A reply needs no approved template or business verification.
+- Code: `src/providers.js` (the services), `src/routes/social.js` (accounts). Test: `npm test` with `DATABASE_URL` set to an empty test database.

@@ -398,7 +398,7 @@ r.delete('/leagues/:id', wrap(async (req, res) => {
 
 r.get('/users', wrap(async (req, res) => {
   const { rows } = await query(
-    `SELECT u.id, u.name, u.email, u.phone, u.is_admin, u.created_at, e.team_name, e.total_points, (u.google_sub IS NOT NULL) AS google,
+    `SELECT u.id, u.name, u.email, u.phone, u.is_admin, u.created_at, e.team_name, e.total_points, ARRAY(SELECT i.provider FROM user_identities i WHERE i.user_id=u.id ORDER BY i.created_at) AS services,
        (SELECT COUNT(*)::int FROM league_members m WHERE m.user_id=u.id) AS leagues
        FROM users u LEFT JOIN entries e ON e.user_id=u.id ORDER BY u.created_at DESC`);
   res.json(rows);
