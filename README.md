@@ -69,7 +69,7 @@ Register — the first account is the admin. Go to **Admin → Overview → Gene
 ## Before launch
 - The seeded players are **sample names** (news = "Sample player"). Delete them (or start with an empty players table) and import the real squads via *Admin → Players → Import CSV*: `club_short_name,name,position,price`.
 - Check the 16 clubs against the official SULOM list for the season.
-- Set SMTP variables so password-reset emails are sent.
+- Set up email (below) so password-reset and gameweek emails are sent.
 
 ## Project layout
 ```
@@ -91,3 +91,14 @@ scripts/seed.js     Clubs + sample players (+ optional season)
 
 The Google button appears on the Log in and Create account pages once the variable is set.
 A Google sign-in with an email that already has an account logs into that account; a new email creates one.
+
+## Email (password resets and gameweek emails)
+
+Railway blocks SMTP below its Pro plan, so the app can send through [Resend](https://resend.com) over HTTPS.
+1. In Resend, add the domain `maravvi.com` and the DNS records it shows, then create an API key.
+2. In Railway → service → Variables set `RESEND_API_KEY` and `MAIL_FROM` (`Maravvi Fantasy <no-reply@maravvi.com>`). `APP_URL` must be the public address.
+3. In the app: **Admin → Gameweeks → Gameweek emails → Send me a test**.
+
+On Railway Pro, the `SMTP_*` variables work instead. The first time a gameweek is finalized, each manager gets one email
+(queue: table `gw_emails`). Gameweeks whose last match was over 7 days ago are not emailed. Managers can turn the email off
+in My account or with the link in the email.

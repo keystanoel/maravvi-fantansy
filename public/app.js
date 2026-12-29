@@ -2034,10 +2034,14 @@ async function pageProfile() {
       <label>Phone</label><input name="phone" value="${esc(S.me.phone || '')}"><label>Email</label><input value="${esc(S.me.email)}" disabled>
       <button class="btn" type="submit" style="margin-top:.8rem">Save</button></form></div>
     <div>${S.team.entry ? `<div class="card"><h2>Team name</h2><form id="tf" class="inline" style="flex-wrap:nowrap"><input name="team_name" value="${esc(S.team.entry.team_name)}" maxlength="30" style="flex:1"><button class="btn" type="submit">Save</button></form></div>` : ''}
+    <div class="card"><h2>Emails</h2><label style="margin:0"><input type="checkbox" id="gwMail" style="width:auto" disabled> Email me when a gameweek is final</label></div>
     <div class="card"><h2>Change password</h2><form id="cp"><label>Current password</label><input name="current_password" type="password" required>
       <label>New password</label><input name="new_password" type="password" minlength="8" required><button class="btn" type="submit" style="margin-top:.8rem">Change password</button></form></div>
     <button class="btn red block" id="logout">Log out</button></div></div>`;
   document.getElementById('pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/auth/profile', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); S.me = (await api('/auth/me')).user; toast('Saved.', 'ok'); renderChrome(); } catch (x) { toast(x.message, 'err'); } };
+  const gm = document.getElementById('gwMail');
+  api('/my-emails').then((r) => { gm.checked = r.gameweek; gm.disabled = false; }).catch(() => {});
+  gm.onchange = async () => { try { await api('/my-emails', { method: 'PUT', body: { gameweek: gm.checked } }); toast('Saved.', 'ok'); } catch (x) { gm.checked = !gm.checked; toast(x.message, 'err'); } };
   const tf = document.getElementById('tf');
   if (tf) tf.onsubmit = async (e) => { e.preventDefault(); try { await api('/my-team/name', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); toast('Team renamed.', 'ok'); } catch (x) { toast(x.message, 'err'); } };
   document.getElementById('cp').onsubmit = async (e) => { e.preventDefault(); try { await api('/auth/profile', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); e.target.reset(); toast('Password changed.', 'ok'); } catch (x) { toast(x.message, 'err'); } };
@@ -2357,7 +2361,9 @@ async function admGameweeks(el) {
       <td>${g.is_finished ? '<span class="pill green">Finished</span>' : new Date(g.deadline) < new Date() ? '<span class="pill amber">In play</span>' : '<span class="pill">Upcoming</span>'}</td><td class="num">${g.avg ?? '–'}</td>
       <td class="inline" style="flex-wrap:nowrap"><button class="btn sm ghost" data-save="${g.id}">Save</button><button class="btn sm ghost" data-sim="${g.id}">Simulate results</button><button class="btn sm ghost" data-recalc="${g.id}">Recalculate</button><button class="btn sm" data-final="${g.id}">Finalize</button><button class="btn sm red" data-del="${g.id}">×</button></td></tr>`).join('')}
     </table></div></div>
-    <p class="tiny muted">The season has ${S.boot.seasonGameweeks} gameweeks (each club plays 30 matches, 8 per gameweek). Gameweeks finalize automatically 2 hours after their last match.</p>`;
+    <p class="tiny muted">The season has ${S.boot.seasonGameweeks} gameweeks (each club plays 30 matches, 8 per gameweek). Gameweeks finalize automatically 2 hours after their last match.</p>
+    <div class="card" id="gwMails"></div>`;
+  admGameweekEmails(el.querySelector('#gwMails')).catch((x) => toast(x.message, 'err'));
   el.querySelectorAll('[data-save]').forEach((b) => b.onclick = async () => {
     const id = b.dataset.save;
     try { await api(`/admin/gameweeks/${id}`, { method: 'PUT', body: { name: el.querySelector(`[data-name="${id}"]`).value, deadline: fromLocalInput(el.querySelector(`[data-dl="${id}"]`).value) } }); toast('Saved.', 'ok'); reloadAdmin(); } catch (x) { toast(x.message, 'err'); }
@@ -2366,6 +2372,20 @@ async function admGameweeks(el) {
   el.querySelectorAll('[data-recalc]').forEach((b) => b.onclick = async () => { const r = await api(`/admin/gameweeks/${b.dataset.recalc}/recalculate`, { method: 'POST' }); toast(`Recalculated ${r.teams} teams.`, 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-final]').forEach((b) => b.onclick = async () => { if (!await ask('Finalize this gameweek?\n\nMake sure all results are in first.', { ok: 'Finalize', danger: false })) return; await api(`/admin/gameweeks/${b.dataset.final}/finalize`, { method: 'POST' }); toast('Gameweek finalized.', 'ok'); reloadAdmin(); });
   el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!await ask('Delete this gameweek?\n\nIts fixtures, results and everyone\'s picks for it are removed.')) return; await api(`/admin/gameweeks/${b.dataset.del}`, { method: 'DELETE' }); reloadAdmin(); });
+}
+
+/* Gameweek emails: is sending set up, what was sent, preview and test */
+async function admGameweekEmails(el) {
+  const st = await api('/admin/gameweek-emails');
+  const last = S.boot.gameweeks.filter((g) => g.teams).pop();
+  const byGw = {};
+  st.rows.forEach((x) => { (byGw[x.number] ||= []).push(`${x.n} ${x.status}${x.error && x.status !== 'sent' ? ` (${esc(x.error)})` : ''}`); });
+  el.innerHTML = `<h2>Gameweek emails</h2><p class="small">Every manager gets an email when a gameweek is finalized. ${st.provider ? `Sending is <b>on</b> (${st.provider}).` : '<b>Sending is off</b>: add RESEND_API_KEY and MAIL_FROM in Railway.'}</p>
+    ${Object.keys(byGw).sort((a, b) => b - a).map((n) => `<p class="small">Gameweek ${n}: ${byGw[n].join(', ')}</p>`).join('')}
+    ${last ? `<button class="btn sm ghost" data-prev>Preview Gameweek ${last.number}</button> <button class="btn sm" data-test ${st.provider ? '' : 'disabled'}>Send me a test</button>` : ''}`;
+  if (!last) return;
+  el.querySelector('[data-prev]').onclick = async () => { try { const r = await api(`/admin/gameweeks/${last.id}/email`); const m = modal(`${modalHead(esc(r.subject))}<iframe sandbox title="Email preview" style="width:100%;height:65vh;border:0"></iframe>`); m.el.querySelector('iframe').srcdoc = r.html; } catch (x) { toast(x.message, 'err'); } };
+  el.querySelector('[data-test]').onclick = async (e) => { const b = e.target; b.disabled = true; try { const r = await api(`/admin/gameweeks/${last.id}/email-test`, { method: 'POST' }); toast(`Test sent to ${r.to}.`, 'ok'); } catch (x) { toast(x.message, 'err'); } b.disabled = false; };
 }
 
 async function admFixtures(el) {

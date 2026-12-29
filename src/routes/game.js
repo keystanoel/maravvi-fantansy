@@ -113,6 +113,14 @@ r.put('/my-team/name', requireUser, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+r.get('/my-emails', requireUser, wrap(async (req, res) => {
+  res.json({ gameweek: (await query('SELECT gameweek_emails FROM users WHERE id=$1', [req.user.id])).rows[0].gameweek_emails });
+}));
+r.put('/my-emails', requireUser, wrap(async (req, res) => {
+  await query('UPDATE users SET gameweek_emails=$1 WHERE id=$2', [req.body.gameweek === true, req.user.id]);
+  res.json({ ok: true });
+}));
+
 r.post('/my-team/lineup', requireUser, wrap(async (req, res) => {
   res.json(await G.saveLineup(req.user.id, req.body || {}));
 }));

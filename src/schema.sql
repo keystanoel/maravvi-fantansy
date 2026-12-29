@@ -250,3 +250,17 @@ ALTER TABLE players ADD COLUMN IF NOT EXISTS status_until TIMESTAMPTZ; -- hourly
 ALTER TABLE players ADD COLUMN IF NOT EXISTS is_sample BOOLEAN;
 -- Line-ups, coaches, match statistics and player match figures from the feed; read by Maravvi Score
 ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS detail JSONB;
+
+-- ---------- Gameweek emails ----------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS gameweek_emails BOOLEAN NOT NULL DEFAULT TRUE;
+CREATE TABLE IF NOT EXISTS gw_emails (
+  user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  gameweek_id INT NOT NULL REFERENCES gameweeks(id) ON DELETE CASCADE,
+  status      TEXT NOT NULL DEFAULT 'queued', -- queued, sending, sent, skipped, failed, expired
+  attempts    INT NOT NULL DEFAULT 0,
+  error       TEXT,
+  queued_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  next_try    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  sent_at     TIMESTAMPTZ,
+  PRIMARY KEY (user_id, gameweek_id)
+);
