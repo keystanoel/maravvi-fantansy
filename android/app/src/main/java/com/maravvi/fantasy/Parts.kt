@@ -146,7 +146,8 @@ fun PlayerRow(p: Player, small: String = "", onClick: (() -> Unit)? = null, righ
 @Composable
 fun LogTable(list: List<Place>, clubs: Int, over: Boolean, short: Boolean = false, mark: Set<Int> = emptySet()) {
     val n = nav; val tint = pal.tint
-    val cols = listOf(Col("#", 28.dp), Col("Club", 0.dp, true), Col("P", 30.dp)) + (if (short) emptyList() else listOf(Col("W", 28.dp), Col("D", 28.dp), Col("L", 28.dp), Col("GF", 32.dp), Col("GA", 32.dp))) + listOf(Col("GD", 38.dp), Col("Pts", 38.dp)) + if (short) emptyList() else listOf(Col("Form", 112.dp))
+    val cols = if (short) listOf(Col("#", 28.dp), Col("Club", 0.dp, true), Col("P", 30.dp), Col("GD", 38.dp), Col("Pts", 38.dp))
+        else listOf(Col("#", 24.dp), Col("Club", 0.dp, true), Col("P", 23.dp), Col("W", 23.dp), Col("D", 23.dp), Col("L", 23.dp), Col("GD", 33.dp), Col("Pts", 33.dp), Col("GF", 32.dp), Col("GA", 32.dp), Col("Form", 112.dp))
     Box1 {
         Grid(cols, list.size, onRow = { n.go("results/club-${list[it].club.id}") }, rowColor = { if (list[it].club.id in mark) tint else Color.Transparent },
             edge = { val r = list[it]; if (r.pos <= 3) Color(0xFF19C37D) else if (r.pos > clubs - 3) Color(0xFFD6293E) else Color.Transparent }) { i, c ->
