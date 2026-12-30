@@ -17,8 +17,8 @@ android {
         applicationId "com.maravvi.fantasy"
         minSdk 26          // Android 8
         targetSdk 36
-        versionCode 4      // raise by 1 for every upload to Google Play
-        versionName "2.1.0"
+        versionCode 5      // raise by 1 for every upload to Google Play
+        versionName "2.1.1"
         buildConfigField "String", "SERVER", "\"${project.findProperty("server") ?: "https://fantasy.maravvi.com"}\""
         // Only a build for a local test server may use plain http
         manifestPlaceholders = [cleartext: (findProperty("server") ?: "").toString().startsWith("http://").toString()]

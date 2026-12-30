@@ -233,6 +233,7 @@ fun AboutPage() = PlainPage {
         Hero { H("Maravvi Fantasy", 26.sp); Text("Fantasy football for the FDH Bank Premiership") }
         Head("About this app"); Points1("Pick 15 players from Malawi's top flight, choose a captain each gameweek and score points from real match performances.", "Transfers and chips: Wildcard, Bench Boost and Triple Captain.", "Live scores, match timelines and automatic fantasy points.", "Log table, fixtures, results and fixture difficulty.", "Stats centre, Team of the Week and private leagues.")
         Head("Created by"); val ctx = LocalContext.current; Rows(listOf(0)) { Item({ openLink(ctx, "https://noel.easytechlimited.com") }) { Column(Modifier.weight(1f)) { B("Noel Owen Kakhobwe"); Soft("Designed and coded this app") } } }
+        Head("Your details"); Rows(listOf("Privacy notice" to "/privacy", "Terms" to "/terms", "Delete my account" to "/privacy#delete")) { (name, path) -> Item({ openLink(ctx, SITE + path) }) { B(name, Modifier.weight(1f)); Soft("›") } }
         Soft("© 2026 Maravvi Fantasy · app version ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth().padding(top = 18.dp), align = TextAlign.Center)
     }
 }

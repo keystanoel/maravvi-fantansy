@@ -82,6 +82,7 @@ fun RegisterPage() {
         Field("Phone (optional)", phone, hint = "+265…", type = KeyboardType.Phone) { phone = it }; Spacer(Modifier.height(8.dp))
         Field("Password, at least 8 characters", pass, password = true, last = true, onDone = send) { pass = it }; Spacer(Modifier.height(14.dp))
         Btn("Create account", Modifier.fillMaxWidth(), main = true, enabled = name.isNotBlank() && email.isNotBlank() && pass.length >= 8, busy = go.busy, onClick = send)
+        AcceptTerms()
         ServiceButtons("Sign up") { err = it }
         LinkText("Already have an account? Log in", Modifier.align(Alignment.CenterHorizontally)) { n.go("login") }
     }
@@ -206,8 +207,16 @@ fun FinishPage() {
         if (p.email.isEmpty()) Field("Email", email, type = KeyboardType.Email, last = true, onDone = send) { email = it } else Soft("Email: ${p.email}", size = 14.sp)
         Spacer(Modifier.height(14.dp))
         Btn("Create account", Modifier.fillMaxWidth(), main = true, enabled = name.isNotBlank() && email.isNotBlank(), busy = go.busy, onClick = send)
+        AcceptTerms()
         if (p.email.isEmpty()) Soft("Already have an account? Enter its email to connect it.", Modifier.fillMaxWidth().padding(top = 10.dp), align = TextAlign.Center)
     }
+}
+
+@Composable
+private fun ColumnScope.AcceptTerms() {
+    val ctx = LocalContext.current
+    Soft("By creating an account you accept the terms and the privacy notice.", Modifier.fillMaxWidth().padding(top = 10.dp), align = TextAlign.Center)
+    Row(Modifier.align(Alignment.CenterHorizontally)) { LinkText("Terms") { openLink(ctx, "$SITE/terms") }; LinkText("Privacy notice") { openLink(ctx, "$SITE/privacy") } }
 }
 
 @Serializable data class WhatsAppStart(val id: String, val link: String, val at: Long = 0)
@@ -255,6 +264,11 @@ fun ProfilePage() {
                 Btn("Change password", main = true, enabled = old.isNotEmpty() && new.length >= 8, busy = go.busy) { go { Net.send("PUT", "/auth/profile", json("current_password" to old, "new_password" to new)); old = ""; new = ""; go.say("Password changed.") } }
             }
             Spacer(Modifier.height(20.dp)); Btn("Log out", Modifier.fillMaxWidth(), busy = go.busy) { go { Session.logout(); n.tab("") } }
+            Head("Delete account"); val ctx = LocalContext.current
+            Box1(pad = 16.dp) {
+                Soft("Removes your details, your sign-in services and your team for good. The page tells you how to ask for it and what is kept.", size = 14.sp); Spacer(Modifier.height(10.dp))
+                Btn("Delete my account", Modifier.fillMaxWidth()) { openLink(ctx, "$SITE/privacy#delete") }
+            }
         }
     }
 }
